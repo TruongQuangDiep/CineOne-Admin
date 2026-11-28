@@ -101,3 +101,23 @@ POST {{baseUrl}}/logout
 Content-Type: application/x-www-form-urlencoded
 
 _csrf=CSRF_TOKEN
+
+### -------------------------------------------------------------------
+### XÁC THỰC SĐT QUA TWILIO VERIFY
+### 1. Gửi SMS OTP về số điện thoại
+POST {{baseUrl2}}/phone/send-otp
+Content-Type: application/json
+
+{
+  "phone": "0911223344"
+}
+
+### 2. Kiểm tra mã OTP SMS & cập nhật phoneVerified = true
+POST {{baseUrl2}}/phone/verify-otp
+Content-Type: application/json
+
+{
+  "phone": "0911223344",
+  "otp": "123456",
+  "email": "quangdieptruong2005@gmail.com"
+}

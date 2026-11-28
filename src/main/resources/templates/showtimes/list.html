@@ -13,9 +13,9 @@
         <thead class="table-light"><tr><th>Poster</th><th>Phim</th><th>Rạp</th><th>Phòng</th><th>Bắt đầu</th><th>Kết thúc</th><th>Giá cơ bản</th><th>Trạng thái</th></tr></thead>
         <tbody><tr th:each="s : ${items.content}">
             <td><span th:replace="~{catalog/fragments :: image(${s.movie.posterUrl}, ${s.movie.title})}"></span></td>
-            <td><a th:href="@{/movies/{id}(id=${s.movie.movieId})}" th:text="${s.movie.title}"></a></td>
-            <td><a th:href="@{/cinemas/{id}(id=${s.room.cinema.cinemaId})}" th:text="${s.room.cinema.name}"></a></td>
-            <td><a th:href="@{/cinemas/{cid}/rooms/{rid}(cid=${s.room.cinema.cinemaId},rid=${s.room.roomId})}" th:text="${s.room.name}"></a></td>
+            <td><a th:href="@{/movies/{id}(id=${s.movie.movieId})}" th:text="${s.movie.title}" class="fw-semibold text-decoration-none"></a></td>
+            <td><a th:href="@{/cinemas/{id}(id=${s.room.cinema.cinemaId})}" th:text="${s.room.cinema.name}" class="fw-semibold text-decoration-none"></a></td>
+            <td><a th:href="@{/cinemas/{cid}/rooms/{rid}(cid=${s.room.cinema.cinemaId},rid=${s.room.roomId})}" th:text="${s.room.name}" class="fw-semibold text-decoration-none"></a></td>
             <td class="text-nowrap" th:text="${#temporals.format(s.startTime, 'dd/MM/yyyy HH:mm')}"></td>
             <td class="text-nowrap" th:text="${#temporals.format(s.endTime, 'dd/MM/yyyy HH:mm')}"></td>
             <td class="text-nowrap" th:text="${#numbers.formatDecimal(s.basePrice, 1, 'POINT', 0, 'COMMA') + ' ₫'}"></td>

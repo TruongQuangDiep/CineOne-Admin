@@ -6,6 +6,10 @@ import com.example.cineone_admin.entity.Voucher;
 import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.exception.ResourceNotFoundException;
 import com.example.cineone_admin.repository.VoucherRepository;
+import com.example.cineone_admin.repository.MembershipTierRepository;
+import com.example.cineone_admin.repository.UserRepository;
+import com.example.cineone_admin.repository.VoucherMembershipTierRepository;
+import com.example.cineone_admin.repository.VoucherUsageRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,8 +32,11 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class VoucherServiceTests {
 
-    @Mock
-    private VoucherRepository voucherRepository;
+    @Mock private VoucherRepository voucherRepository;
+    @Mock private VoucherUsageRepository voucherUsageRepository;
+    @Mock private UserRepository userRepository;
+    @Mock private VoucherMembershipTierRepository voucherMembershipTierRepository;
+    @Mock private MembershipTierRepository membershipTierRepository;
 
     @InjectMocks
     private VoucherService voucherService;
@@ -51,10 +58,12 @@ class VoucherServiceTests {
         mockVoucher.setEndAt(LocalDateTime.now().plusMonths(1));
     }
 
+    // Sửa 3 test sau:
     @Test
     void getVouchers_ReturnsMappedPage() {
         var pageable = PageRequest.of(0, 10);
-        when(voucherRepository.searchVouchers(eq("CINE"), eq(pageable)))
+        when(voucherRepository.findByCodeContainingIgnoreCaseOrDescriptionContainingIgnoreCase(
+                eq("CINE"), eq("CINE"), eq(pageable)))
                 .thenReturn(new PageImpl<>(List.of(mockVoucher)));
 
         var result = voucherService.getVouchers("CINE", pageable);
@@ -72,9 +81,9 @@ class VoucherServiceTests {
         VoucherRequest request = new VoucherRequest();
         request.setCode("CINE50");
 
-        when(voucherRepository.findByCodeIgnoreCase("CINE50")).thenReturn(Optional.of(mockVoucher));
+        when(voucherRepository.existsByCode("CINE50")).thenReturn(true);
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> voucherService.createVoucher(request));
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> voucherService.createVoucher(request));
         assertTrue(ex.getMessage().contains("đã tồn tại"));
         verify(voucherRepository, never()).save(any());
     }
@@ -88,10 +97,17 @@ class VoucherServiceTests {
         request.setStartAt(LocalDateTime.now());
         request.setEndAt(LocalDateTime.now().plusDays(7));
 
-        when(voucherRepository.findByCodeIgnoreCase("NEWCODE")).thenReturn(Optional.empty());
+        when(voucherRepository.existsByCode("NEWCODE")).thenReturn(false);
+        when(voucherRepository.save(any(Voucher.class))).thenAnswer(inv -> {
+            Voucher v = inv.getArgument(0);
+            v.setVoucherId(2L);
+            return v;
+        });
 
-        voucherService.createVoucher(request);
+        VoucherResponse response = voucherService.createVoucher(request);
 
+        assertNotNull(response);
+        assertEquals("NEWCODE", response.getCode());
         verify(voucherRepository, times(1)).save(any(Voucher.class));
     }
 

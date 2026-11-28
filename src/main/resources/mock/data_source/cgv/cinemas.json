@@ -1,6 +1,7 @@
 {
   "provider_code": "CGV",
   "provider_name": "CGV Cinemas Vietnam",
+  "logo_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6c/CGV_Cinemas.svg/1920px-CGV_Cinemas.svg.png",
   "hotline": "19006017",
   "total_cinemas": 82,
   "cinemas": [

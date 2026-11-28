@@ -130,3 +130,10 @@ Authorization: Bearer {{token}}
 ### 5. [SCRUM-114] Xem Chi tiết Voucher theo Mã (Ví dụ: CINE50K hoặc CINE20K)
 GET {{baseUrl}}/api/v1/vouchers/detail/CINE20K
 Authorization: Bearer {{token}}
+
+### 6.1. Payments - Người dùng chủ động bấm "Hủy thanh toán" trên Mobile
+POST {{baseUrl}}/api/v1/payments/cancel/1?expired=false
+Authorization: Bearer {{token}}
+### 6.2. Payments - Hết 10 phút tự động hủy & nhả ghế/voucher
+POST {{baseUrl}}/api/v1/payments/cancel/1?expired=true
+Authorization: Bearer {{token}}
