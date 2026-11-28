@@ -33,6 +33,38 @@ public final class MockSourceReader {
         }
     }
 
+        public String readBrandLogoUrl(String provider, boolean isJson) {
+        String location = root + provider.toLowerCase(Locale.ROOT) + "/cinemas" + (isJson ? ".json" : ".csv");
+        var resource = resources.getResource(location);
+        if (!resource.exists()) return null;
+        try (var reader = new PushbackReader(new InputStreamReader(
+                resource.getInputStream(), StandardCharsets.UTF_8), 1)) {
+            int first = reader.read();
+            if (first != -1 && first != '\uFEFF') reader.unread(first);
+            if (isJson) {
+                JsonNode document = json.readTree(reader);
+                if (document == null) return null;
+                String url = document.path("logo_url").asString("");
+                return url.isBlank() ? null : url.trim();
+            } else {
+                var format = CSVFormat.RFC4180.builder().setHeader().setSkipHeaderRecord(true)
+                        .setIgnoreEmptyLines(true).setDuplicateHeaderMode(DuplicateHeaderMode.DISALLOW).get();
+                try (CSVParser parser = format.parse(reader)) {
+                    if (!parser.getHeaderNames().contains("logo_url")) return null;
+                    for (CSVRecord record : parser) {
+                        if (record.isSet("logo_url")) {
+                            String url = record.get("logo_url");
+                            if (url != null && !url.isBlank()) return url.trim();
+                        }
+                    }
+                    return null;
+                }
+            }
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
     private List<Map<String, String>> readJson(Reader reader, String provider, String array,
                                                Set<String> required) {
         JsonNode document = json.readTree(reader);

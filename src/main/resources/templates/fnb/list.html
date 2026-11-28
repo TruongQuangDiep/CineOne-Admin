@@ -15,7 +15,7 @@
         <tbody><tr th:each="f : ${items.content}">
             <td><span th:replace="~{catalog/fragments :: image(${f.imageUrl}, ${f.name})}"></span></td>
             <td><strong th:text="${f.name}"></strong><small class="d-block text-secondary catalog-description" th:text="${f.description}"></small></td>
-            <td><a th:href="@{/cinemas/{id}(id=${f.cinema.cinemaId})}" th:text="${f.cinema.name}"></a></td>
+            <td><a th:href="@{/cinemas/{id}(id=${f.cinema.cinemaId})}" th:text="${f.cinema.name}" class="fw-semibold text-decoration-none"></a></td>
             <td class="text-nowrap" th:text="${#numbers.formatDecimal(f.price, 1, 'POINT', 0, 'COMMA') + ' ₫'}"></td>
             <td><span th:replace="~{catalog/fragments :: status(${f.status})}"></span></td>
         </tr><tr th:if="${items.empty}"><td colspan="5" class="text-center text-secondary py-5">Không tìm thấy món F&B phù hợp.</td></tr></tbody>

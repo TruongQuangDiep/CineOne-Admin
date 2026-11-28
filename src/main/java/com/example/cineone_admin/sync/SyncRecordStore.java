@@ -24,6 +24,14 @@ public class SyncRecordStore {
         this.em = em; this.mappings = mappings; this.providers = providers; this.roomTypes = roomTypes;
     }
 
+    @Transactional(readOnly = true)
+    public String findBrandLogoUrl(Long providerId, String externalId) {
+        Long id = mappings.findInternalId(providerId, ProviderEntityType.CINEMA_BRAND, externalId).orElse(null);
+        if (id == null) return null;
+        var brand = em.find(CinemaBrand.class, id);
+        return brand != null ? brand.getLogoUrl() : null;
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     public void save(Long providerId, ProviderEntityType type, String externalId, Object source) {
         // Serialize writes for a provider across JVMs, while keeping each record independent.
@@ -35,7 +43,10 @@ public class SyncRecordStore {
         switch (source) {
             case CinemaBrandDTO s -> {
                 var t = (CinemaBrand) target;
-                t.setName(s.name()); t.setLogoUrl(s.logoUrl());
+                t.setName(s.name());
+                if (s.logoUrl() != null && !s.logoUrl().isBlank()) {
+                    t.setLogoUrl(s.logoUrl());
+                }
                 if (existing == null) t.setStatus(s.status().name());
             }
             case CinemaDTO s -> {

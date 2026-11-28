@@ -12,19 +12,27 @@ import java.util.function.Function;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import static com.example.cineone_admin.enums.ProviderEntityType.*;
+import com.example.cineone_admin.component.CloudinaryService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 
 @Service
 public class CinemaSyncService {
+    private static final Logger LOG = LoggerFactory.getLogger(CinemaSyncService.class);
     private final CinemaSyncAdapterFactory factory;
     private final DataProviderRepository providers;
     private final ProviderMappingService mappings;
     private final TmdbMovieService tmdb;
     private final SyncRecordStore store;
     private final SyncLogService logs;
+    private final ObjectProvider<CloudinaryService> cloudinaryProvider;
+
     public CinemaSyncService(CinemaSyncAdapterFactory factory, DataProviderRepository providers,
-            ProviderMappingService mappings, TmdbMovieService tmdb, SyncRecordStore store, SyncLogService logs) {
+            ProviderMappingService mappings, TmdbMovieService tmdb, SyncRecordStore store, SyncLogService logs,
+            ObjectProvider<CloudinaryService> cloudinaryProvider) {
         this.factory = factory; this.providers = providers; this.mappings = mappings;
-        this.tmdb = tmdb; this.store = store; this.logs = logs;
+        this.tmdb = tmdb; this.store = store; this.logs = logs; this.cloudinaryProvider = cloudinaryProvider;
     }
 
     /** No enclosing transaction: catching an error must never poison later records. */
@@ -49,7 +57,8 @@ public class CinemaSyncService {
             if (!providerCode.equals(read.providerCode())) throw new IllegalArgumentException("Adapter trả về sai mã nguồn");
             for (var error : read.errors()) run.fail(error.entityType(), error.externalId(), error.message());
             var data = read.data();
-            run.save(data.cinemaBrands(), CINEMA_BRAND, CinemaBrandDTO::externalId);
+            var brands = resolveBrandLogos(provider.getProviderId(), data.cinemaBrands());
+            run.save(brands, CINEMA_BRAND, CinemaBrandDTO::externalId);
             run.save(data.cinemas(), CINEMA, CinemaDTO::externalId);
             run.save(data.rooms(), ROOM, RoomDTO::externalId);
             run.save(data.seats(), SEAT, SeatDTO::externalId);
@@ -130,5 +139,31 @@ public class CinemaSyncService {
             return message.length() > 1000 ? message.substring(0, 1000) : message;
         }
         return "Không xử lý được bản ghi (" + ex.getClass().getSimpleName() + ")";
+    }
+
+    private List<CinemaBrandDTO> resolveBrandLogos(Long providerId, List<CinemaBrandDTO> brands) {
+        CloudinaryService cloudinary = cloudinaryProvider.getIfAvailable();
+        if (cloudinary == null || brands.isEmpty()) {
+            return brands;
+        }
+        List<CinemaBrandDTO> resolved = new ArrayList<>(brands.size());
+        for (CinemaBrandDTO brand : brands) {
+            String sourceUrl = brand.logoUrl();
+            if (sourceUrl == null || sourceUrl.isBlank() || sourceUrl.contains("res.cloudinary.com")) {
+                resolved.add(brand);
+                continue;
+            }
+            try {
+                String publicId = brand.externalId().toLowerCase(Locale.ROOT);
+                String cloudUrl = cloudinary.uploadImageFromUrl(sourceUrl, "cineone/brands", publicId);
+                resolved.add(new CinemaBrandDTO(brand.externalId(), brand.name(), cloudUrl, brand.status()));
+            } catch (Exception ex) {
+                LOG.warn("Không thể tải logo hãng {} lên Cloudinary từ {}: {}", brand.externalId(), sourceUrl, ex.getMessage());
+                String existing = store.findBrandLogoUrl(providerId, brand.externalId());
+                String fallback = (existing != null && !existing.isBlank()) ? existing : sourceUrl;
+                resolved.add(new CinemaBrandDTO(brand.externalId(), brand.name(), fallback, brand.status()));
+            }
+        }
+        return resolved;
     }
 }

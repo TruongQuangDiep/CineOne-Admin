@@ -1,6 +1,6 @@
-document.addEventListener('DOMContentLoaded', () => {
+function initSyncHistory() {
     const form = document.getElementById('sync-start-form');
-    if (!form) return;
+    if (!form) return; 
     const base = form.action.replace(/\/start$/, '');
     const feedback = document.getElementById('sync-feedback');
     const submit = document.getElementById('sync-submit');
@@ -208,4 +208,13 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     document.getElementById('to-date').addEventListener('input', event => event.target.setCustomValidity(''));
     document.getElementById('from-date').addEventListener('input', () => document.getElementById('to-date').setCustomValidity(''));
-});
+    document.getElementById('to-date').addEventListener('input', event => event.target.setCustomValidity(''));
+    document.getElementById('from-date').addEventListener('input', () => document.getElementById('to-date').setCustomValidity(''));
+}
+
+// Tự động chạy ngay cả khi DOM đã sẵn sàng
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initSyncHistory);
+} else {
+    initSyncHistory();
+}
