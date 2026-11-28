@@ -1,6 +1,7 @@
 {
   "provider_code": "MEGAGS",
   "provider_name": "Mega GS Cinemas",
+  "logo_url": "https://megags.vn/wp-content/uploads/2020/06/logo.png",
   "email": "CSKH@megags.vn",
   "total_cinemas": 2,
   "cinemas": [

@@ -82,6 +82,14 @@ public class AuthService implements UserDetailsService {
         MembershipTier defaultTier = membershipTierRepository.findById(1L)
                 .orElse(membershipTierRepository.findAll().stream().findFirst().orElse(null));
 
+        if (request.getPassword() == null || request.getPassword().length() < 6 || request.getPassword().length() > 20
+                || !request.getPassword().matches("^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d)(?=.*[!@#$^*()_]).+$")) {
+            response.put("success", false);
+            response.put("status", 400);
+            response.put("message", "Mật khẩu chưa đáp ứng đủ tiêu chuẩn bảo mật (6-20 ký tự, bao gồm số, chữ hoa, thường và ký tự đặc biệt).");
+            return response;
+        }
+
         // 4. Tạo User mới với trạng thái emailVerified = false
         User user = new User();
         user.setEmail(request.getEmail().trim());

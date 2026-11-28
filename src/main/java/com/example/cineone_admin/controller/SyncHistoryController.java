@@ -32,13 +32,13 @@ public class SyncHistoryController {
         return "sync/list";
     }
 
-    @PostMapping("/start")
+    @PostMapping(value = "/start", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
     public ResponseEntity<Map<String, Long>> start(@RequestParam Long providerId) {
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("id", manual.start(providerId)));
     }
 
-    @GetMapping("/{id}")
+    @GetMapping(value = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
     public ResponseEntity<SyncHistoryService.LogRow> get(@PathVariable Long id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(history.get(id));

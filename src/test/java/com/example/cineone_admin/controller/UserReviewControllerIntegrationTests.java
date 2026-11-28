@@ -129,23 +129,24 @@ class UserReviewControllerIntegrationTests {
         assertEquals("ACTIVE", users.findById(activeUser.getUserId()).orElseThrow().getStatus());
     }
 
-    @Test
+        @Test
     void managesMembershipTiers() throws Exception {
         mvc.perform(get("/memberships")).andExpect(status().isOk())
                 .andExpect(content().string(containsString("VIP")))
                 .andExpect(content().string(containsString("CẤU HÌNH HẠNG THÀNH VIÊN")));
 
-        mvc.perform(get("/memberships/new")).andExpect(status().isOk())
-                .andExpect(content().string(containsString("THÊM HẠNG THÀNH VIÊN")));
+        mvc.perform(get("/memberships/{id}/edit", vipTier.getMembershipTierId()))
+                .andExpect(status().isOk());
 
-        mvc.perform(post("/memberships").with(csrf())
-                        .param("name", "DIAMOND")
+        mvc.perform(post("/memberships/{id}", vipTier.getMembershipTierId()).with(csrf())
+                        .param("name", "VIP")
                         .param("minSpending", "25000000")
-                        .param("description", "Hạng kim cương")
+                        .param("description", "Hạng VIP cập nhật")
                         .param("status", "ACTIVE"))
                 .andExpect(status().is3xxRedirection());
 
-        assertTrue(tiers.findByName("DIAMOND").isPresent());
+        assertEquals(0, tiers.findById(vipTier.getMembershipTierId())
+                .orElseThrow().getMinSpending().compareTo(new BigDecimal("25000000")));
 
         // Toggle vô hiệu hóa hạng thành viên
         mvc.perform(post("/memberships/{id}/status", standardTier.getMembershipTierId())

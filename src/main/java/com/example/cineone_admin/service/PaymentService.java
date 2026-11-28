@@ -11,6 +11,8 @@ import com.example.cineone_admin.exception.ResourceNotFoundException;
 import com.example.cineone_admin.repository.BookingRepository;
 import com.example.cineone_admin.repository.BookingSeatRepository;
 import com.example.cineone_admin.repository.PaymentRepository;
+import com.example.cineone_admin.repository.VoucherUsageRepository;
+import org.springframework.transaction.annotation.Propagation;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +30,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.payos.PayOS;
 import vn.payos.type.Webhook;
 import vn.payos.type.WebhookData;
+import org.springframework.web.client.HttpStatusCodeException;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -37,6 +40,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.time.Duration;
+import java.time.ZoneId;
 
 @Slf4j
 @Service
@@ -49,6 +54,7 @@ public class PaymentService {
     private final TicketService ticketService;
     private final BookingSeatRepository bookingSeatRepository;
     private final SeatHoldService seatHoldService;
+    private final VoucherUsageRepository voucherUsageRepository;
 
     @Value("${payos.client-id}")
     private String clientId;
@@ -122,10 +128,47 @@ public class PaymentService {
         }
     }
 
-    @Transactional
+        @Transactional
     public PaymentLinkResponse createPaymentLink(Long bookingId) throws Exception {
         Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt vé #" + bookingId));
+
+        if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.EXPIRED) {
+            throw new IllegalStateException("Đơn đặt vé đã bị hủy hoặc hết thời gian giữ ghế.");
+        }
+        if (booking.getStatus() == BookingStatus.CONFIRMED) {
+            throw new IllegalStateException("Đơn đặt vé đã được thanh toán.");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime expiresAt = booking.getHoldExpiresAt() != null
+                ? booking.getHoldExpiresAt()
+                : now.plusMinutes(10);
+        long remainingSeconds = Math.max(0L, Duration.between(now, expiresAt).getSeconds());
+        if (remainingSeconds <= 0) {
+            throw new IllegalStateException("Đơn đặt vé đã hết thời gian giữ ghế (10 phút).");
+        }
+        long expiredAtEpoch = expiresAt.atZone(ZoneId.systemDefault()).toEpochSecond();
+
+        // Nếu đơn này đã từng tạo Payment PENDING trước đó, trả lại link hiện có (tránh lỗi trùng booking_id)
+        Payment existingPayment = paymentRepository.findByBooking(booking).orElse(null);
+        if (existingPayment != null && existingPayment.getStatus() == PaymentStatus.PENDING
+                && existingPayment.getOrderCode() != null) {
+            try {
+                long oldOrderCode = Long.parseLong(existingPayment.getOrderCode());
+                vn.payos.type.PaymentLinkData existingInfo = payOS.getPaymentLinkInformation(oldOrderCode);
+                if (existingInfo != null && "PENDING".equalsIgnoreCase(existingInfo.getStatus())) {
+                    return PaymentLinkResponse.builder()
+                            .orderCode(oldOrderCode)
+                            .checkoutUrl(existingPayment.getPaymentUrl())
+                            .qrCode("") // Mobile có thể fallback checkoutUrl nếu rỗng, hoặc tạo mới bên dưới nếu chưa có qrCode
+                            .status(existingInfo.getStatus())
+                            .expiredAt(expiredAtEpoch)
+                            .remainingSeconds(remainingSeconds)
+                            .build();
+                }
+            } catch (Exception ignored) { }
+        }
 
         long orderCode = System.currentTimeMillis() % 1000000000L;
         int amount = booking.getTotalAmount().intValue();
@@ -135,6 +178,7 @@ public class PaymentService {
             description = description.substring(0, 25);
         }
 
+        // Chữ ký payOS v2 chỉ ký trên 5 trường chuẩn theo thứ tự alphabet
         String rawData = "amount=" + amount +
                 "&cancelUrl=" + cancelUrl +
                 "&description=" + description +
@@ -143,13 +187,14 @@ public class PaymentService {
 
         String signature = generateHmacSha256(rawData, checksumKey.trim());
 
-        // 2. Chuẩn bị request body
+        // 2. Chuẩn bị request body (gửi kèm expiredAt sang payOS)
         Map<String, Object> requestBody = new LinkedHashMap<>();
         requestBody.put("orderCode", orderCode);
         requestBody.put("amount", amount);
         requestBody.put("description", description);
         requestBody.put("cancelUrl", cancelUrl);
         requestBody.put("returnUrl", returnUrl);
+        requestBody.put("expiredAt", expiredAtEpoch);
         requestBody.put("signature", signature);
 
         // 3. Chuẩn bị Header xác thực
@@ -161,11 +206,7 @@ public class PaymentService {
         var entity = new HttpEntity<>(requestBody, headers);
 
         // 4. Gọi trực tiếp API payOS bằng RestTemplate
-        ResponseEntity<String> response = restTemplate.postForEntity(
-                "https://api-merchant.payos.vn/v2/payment-requests",
-                entity,
-                String.class
-        );
+        ResponseEntity<String> response = callPayosCreateLink(requestBody, headers, remainingSeconds);
 
         ObjectMapper objectMapper = new ObjectMapper();
         JsonNode responseBody = objectMapper.readTree(response.getBody());
@@ -180,8 +221,8 @@ public class PaymentService {
         String qrCode = data.path("qrCode").asText();
         String status = data.path("status").asText();
 
-        // 5. Lưu bản ghi Payment ở trạng thái PENDING
-        Payment payment = new Payment();
+        // 5. Lưu hoặc cập nhật bản ghi Payment ở trạng thái PENDING
+        Payment payment = existingPayment != null ? existingPayment : new Payment();
         payment.setBooking(booking);
         payment.setProvider("payOS");
         payment.setOrderCode(String.valueOf(orderCode));
@@ -195,7 +236,32 @@ public class PaymentService {
                 .checkoutUrl(checkoutUrl)
                 .qrCode(qrCode)
                 .status(status)
+                .expiredAt(expiredAtEpoch)
+                .remainingSeconds(remainingSeconds)
                 .build();
+    }
+
+    private ResponseEntity<String> callPayosCreateLink(Map<String, Object> requestBody, HttpHeaders headers, long remainingSeconds) {
+        String url = "https://api-merchant.payos.vn/v2/payment-requests";
+        try {
+            return restTemplate.postForEntity(url, new HttpEntity<>(requestBody, headers), String.class);
+        } catch (HttpStatusCodeException ex) {
+            log.warn("payOS lần 1 trả về HTTP {}: {}", ex.getStatusCode(), ex.getResponseBodyAsString());
+            // Lấy giờ chuẩn từ header 'Date' của chính server payOS trả về để tránh lệch đồng hồ máy tính
+            HttpHeaders respHeaders = ex.getResponseHeaders();
+            if (respHeaders != null && respHeaders.getDate() > 0) {
+                long payosServerEpoch = respHeaders.getDate() / 1000L;
+                requestBody.put("expiredAt", payosServerEpoch + remainingSeconds);
+                try {
+                    return restTemplate.postForEntity(url, new HttpEntity<>(requestBody, headers), String.class);
+                } catch (HttpStatusCodeException ex2) {
+                    log.warn("payOS lần 2 (đồng bộ Date header) trả về HTTP {}: {}", ex2.getStatusCode(), ex2.getResponseBodyAsString());
+                }
+            }
+            // Fallback: gửi lại không kèm expiredAt (Backend Worker vẫn sẽ tự động hủy sau 10 phút)
+            requestBody.remove("expiredAt");
+            return restTemplate.postForEntity(url, new HttpEntity<>(requestBody, headers), String.class);
+        }
     }
 
     private String generateHmacSha256(String data, String key) {
@@ -259,32 +325,34 @@ public class PaymentService {
         Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt vé #" + bookingId));
 
-        if (booking.getStatus() != BookingStatus.CONFIRMED) {
-            Payment payment = paymentRepository.findByBooking(booking).orElse(null);
+        Payment payment = paymentRepository.findByBooking(booking).orElse(null);
+
+        if (booking.getStatus() == BookingStatus.HELD || booking.getStatus() == BookingStatus.PENDING) {
             if (payment != null && payment.getOrderCode() != null) {
                 try {
                     long orderCode = Long.parseLong(payment.getOrderCode());
                     vn.payos.type.PaymentLinkData paymentLinkData = payOS.getPaymentLinkInformation(orderCode);
-                    // payOS trả về trạng thái "PAID", ta lưu vào DB của mình là SUCCESS
-                    if (paymentLinkData != null && "PAID".equalsIgnoreCase(paymentLinkData.getStatus())) {
-                        payment.setStatus(PaymentStatus.SUCCESS);
-                        payment.setPaidAt(LocalDateTime.now());
-                        paymentRepository.save(payment);
+                    String payosStatus = paymentLinkData != null ? paymentLinkData.getStatus() : null;
 
-                        booking.setStatus(BookingStatus.CONFIRMED);
-                        bookingRepository.save(booking);
-                        ticketService.createTicketForBooking(booking);
-                        List<BookingSeat> bSeats = bookingSeatRepository.findByBooking_BookingId(booking.getBookingId());
-                        List<Long> seatIds = bSeats.stream().map(bs -> bs.getSeat().getSeatId()).toList();
-                        if (!seatIds.isEmpty() && booking.getShowtime() != null) {
-                            Long userId = booking.getUser() != null ? booking.getUser().getUserId() : null;
-                            seatHoldService.markSeatsAsBooked(booking.getShowtime().getShowtimeId(), seatIds, userId);
-                        }
-                        log.info("Đã đồng bộ thanh toán thành công cho đơn đặt vé #{}", bookingId);
+                    if ("PAID".equalsIgnoreCase(payosStatus)) {
+                        confirmBookingPaid(booking, payment);
+                    } else if ("CANCELLED".equalsIgnoreCase(payosStatus) || "EXPIRED".equalsIgnoreCase(payosStatus)) {
+                        boolean isExp = "EXPIRED".equalsIgnoreCase(payosStatus);
+                        finalizeUnpaidBooking(
+                                booking, payment,
+                                isExp ? BookingStatus.EXPIRED : BookingStatus.CANCELLED,
+                                isExp ? PaymentStatus.EXPIRED : PaymentStatus.CANCELLED,
+                                null // Đã đóng trên payOS rồi nên không cần gọi cancel nữa
+                        );
+                    } else if (booking.getHoldExpiresAt() != null && !booking.getHoldExpiresAt().isAfter(LocalDateTime.now())) {
+                        // Quá hạn 10 phút mà payOS chưa PAID -> chủ động đóng giao dịch luôn
+                        finalizeUnpaidBooking(booking, payment, BookingStatus.EXPIRED, PaymentStatus.EXPIRED, "Quá hạn thanh toán 10 phút");
                     }
                 } catch (Exception e) {
                     log.warn("Chưa ghi nhận thanh toán từ payOS cho order {}: {}", payment.getOrderCode(), e.getMessage());
                 }
+            } else if (booking.getHoldExpiresAt() != null && !booking.getHoldExpiresAt().isAfter(LocalDateTime.now())) {
+                finalizeUnpaidBooking(booking, null, BookingStatus.EXPIRED, PaymentStatus.EXPIRED, null);
             }
         }
 
@@ -292,13 +360,137 @@ public class PaymentService {
         statusMap.put("bookingId", booking.getBookingId());
         statusMap.put("bookingCode", booking.getBookingCode());
         statusMap.put("bookingStatus", booking.getStatus() != null ? booking.getStatus().name() : "HELD");
-        
+
         boolean isConfirmed = booking.getStatus() == BookingStatus.CONFIRMED;
+        String currentStatus;
+        if (isConfirmed) {
+            currentStatus = "SUCCESS";
+        } else if (booking.getStatus() == BookingStatus.EXPIRED) {
+            currentStatus = "EXPIRED";
+        } else if (booking.getStatus() == BookingStatus.CANCELLED) {
+            currentStatus = "CANCELLED";
+        } else {
+            currentStatus = (payment != null && payment.getStatus() != null) ? payment.getStatus().name() : "PENDING";
+        }
+
         statusMap.put("isPaid", isConfirmed);
-        statusMap.put("status", isConfirmed ? "SUCCESS" : "PENDING");
-        if (booking.getStatus() == BookingStatus.CONFIRMED) {
+        statusMap.put("status", currentStatus);
+        if (isConfirmed) {
             ticketService.createTicketForBooking(booking);
         }
         return statusMap;
+    }
+
+    @Transactional
+    public void cancelPaymentByBookingId(Long bookingId, boolean isExpired) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt vé #" + bookingId));
+
+        if (booking.getStatus() == BookingStatus.CONFIRMED) {
+            throw new IllegalStateException("Đơn đặt vé đã thanh toán thành công, không thể hủy.");
+        }
+        if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.EXPIRED) {
+            return;
+        }
+
+        Payment payment = paymentRepository.findByBooking(booking).orElse(null);
+        // Kiểm tra lần cuối với payOS đề phòng khách vừa thanh toán xong trước khi bấm hủy
+        if (payment != null && payment.getOrderCode() != null) {
+            try {
+                long orderCode = Long.parseLong(payment.getOrderCode());
+                vn.payos.type.PaymentLinkData info = payOS.getPaymentLinkInformation(orderCode);
+                if (info != null && "PAID".equalsIgnoreCase(info.getStatus())) {
+                    confirmBookingPaid(booking, payment);
+                    throw new IllegalStateException("Giao dịch đã được thanh toán thành công trước đó.");
+                }
+            } catch (IllegalStateException ise) {
+                throw ise;
+            } catch (Exception ignored) { }
+        }
+
+        BookingStatus targetBooking = isExpired ? BookingStatus.EXPIRED : BookingStatus.CANCELLED;
+        PaymentStatus targetPayment = isExpired ? PaymentStatus.EXPIRED : PaymentStatus.CANCELLED;
+        String reason = isExpired ? "Hết thời gian giữ ghế 10 phút" : "Người dùng hủy thanh toán";
+        finalizeUnpaidBooking(booking, payment, targetBooking, targetPayment, reason);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void processExpiredBooking(Long bookingId) {
+        Booking booking = bookingRepository.findById(bookingId).orElse(null);
+        if (booking == null) return;
+        if (booking.getStatus() != BookingStatus.HELD && booking.getStatus() != BookingStatus.PENDING) return;
+
+        Payment payment = paymentRepository.findByBooking(booking).orElse(null);
+        if (payment != null && payment.getOrderCode() != null) {
+            try {
+                long orderCode = Long.parseLong(payment.getOrderCode());
+                vn.payos.type.PaymentLinkData info = payOS.getPaymentLinkInformation(orderCode);
+                if (info != null && "PAID".equalsIgnoreCase(info.getStatus())) {
+                    confirmBookingPaid(booking, payment);
+                    log.info("[PaymentExpirationWorker] Đơn #{} đã được thanh toán ở phút cuối, đã tự động xác nhận vé.", bookingId);
+                    return;
+                }
+            } catch (Exception e) {
+                log.warn("[PaymentExpirationWorker] Không kiểm tra được payOS cho đơn #{}: {}", bookingId, e.getMessage());
+            }
+        }
+
+        finalizeUnpaidBooking(booking, payment, BookingStatus.EXPIRED, PaymentStatus.EXPIRED, "Quá hạn thanh toán 10 phút");
+        log.info("[PaymentExpirationWorker] Đã tự động hết hạn đơn #{} (Cập nhật DB + Đóng link payOS + Nhả ghế/voucher).", bookingId);
+    }
+
+    private void confirmBookingPaid(Booking booking, Payment payment) {
+        if (payment != null && payment.getStatus() != PaymentStatus.SUCCESS) {
+            payment.setStatus(PaymentStatus.SUCCESS);
+            payment.setPaidAt(LocalDateTime.now());
+            paymentRepository.save(payment);
+        }
+        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+            booking.setStatus(BookingStatus.CONFIRMED);
+            bookingRepository.save(booking);
+        }
+        ticketService.createTicketForBooking(booking);
+        List<BookingSeat> bSeats = bookingSeatRepository.findByBooking_BookingId(booking.getBookingId());
+        List<Long> seatIds = bSeats.stream().map(bs -> bs.getSeat().getSeatId()).toList();
+        if (!seatIds.isEmpty() && booking.getShowtime() != null) {
+            Long userId = booking.getUser() != null ? booking.getUser().getUserId() : null;
+            seatHoldService.markSeatsAsBooked(booking.getShowtime().getShowtimeId(), seatIds, userId);
+        }
+    }
+
+    private void finalizeUnpaidBooking(Booking booking, Payment payment,
+                                       BookingStatus targetBookingStatus,
+                                       PaymentStatus targetPaymentStatus,
+                                       String cancelReason) {
+        if (cancelReason != null && payment != null && payment.getOrderCode() != null) {
+            try {
+                long orderCode = Long.parseLong(payment.getOrderCode());
+                payOS.cancelPaymentLink(orderCode, cancelReason);
+            } catch (Exception e) {
+                log.warn("Không thể hủy link payOS cho order {} (có thể đã hủy/hết hạn trước): {}", payment.getOrderCode(), e.getMessage());
+            }
+        }
+        if (payment != null && payment.getStatus() != PaymentStatus.SUCCESS) {
+            payment.setStatus(targetPaymentStatus);
+            paymentRepository.save(payment);
+        }
+        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+            booking.setStatus(targetBookingStatus);
+            bookingRepository.save(booking);
+        }
+        // Hoàn lại lượt dùng voucher nếu có
+        voucherUsageRepository.deleteByBooking_BookingId(booking.getBookingId());
+
+        // Nhả ghế đang giữ trên Firestore (bọc try-catch để tránh fail nếu ghế đã hết hạn và người khác đặt lại)
+        try {
+            List<BookingSeat> bSeats = bookingSeatRepository.findByBooking_BookingId(booking.getBookingId());
+            List<Long> seatIds = bSeats.stream().map(bs -> bs.getSeat().getSeatId()).toList();
+            Long userId = booking.getUser() != null ? booking.getUser().getUserId() : null;
+            if (!seatIds.isEmpty() && booking.getShowtime() != null && userId != null) {
+                seatHoldService.releaseSeats(booking.getShowtime().getShowtimeId(), userId, seatIds);
+            }
+        } catch (Exception e) {
+            log.warn("Bỏ qua nhả ghế Firestore cho booking #{}: {}", booking.getBookingId(), e.getMessage());
+        }
     }
 }

@@ -6,6 +6,7 @@ import com.example.cineone_admin.entity.User;
 import com.example.cineone_admin.repository.UserRepository;
 import com.example.cineone_admin.service.AuthService;
 import com.example.cineone_admin.service.OtpService;
+import com.example.cineone_admin.service.TwilioVerifyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -14,6 +15,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import com.example.cineone_admin.security.JwtTokenProvider;
+import java.util.HashMap;
 
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +30,8 @@ public class AuthApiController {
     private final OtpService otpService;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final TwilioVerifyService twilioVerifyService;
+    private final JwtTokenProvider jwtTokenProvider; 
 
     @PostMapping("/register")
     public ResponseEntity<Map<String, Object>> register(@RequestBody RegisterRequest request) {
@@ -89,16 +94,35 @@ public class AuthApiController {
             ));
         }
 
-        // Nếu là xác thực email khi đăng ký -> Cập nhật email_verified = true
         if ("EMAIL_VERIFY".equalsIgnoreCase(type)) {
-            userRepository.findByEmail(email.trim()).ifPresent(user -> {
+            Optional<User> userOptional = userRepository.findByEmail(email.trim());
+            if (userOptional.isPresent()) {
+                User user = userOptional.get();
                 user.setEmailVerified(true);
                 userRepository.save(user);
-            });
+                // Tự động cấp Token đăng nhập
+                String token = jwtTokenProvider.generateToken(user.getUserId(), user.getEmail(), user.getRole());
+                Map<String, Object> authData = new HashMap<>();
+                authData.put("token", token);
+                authData.put("tokenType", "Bearer");
+                authData.put("userId", user.getUserId());
+                authData.put("email", user.getEmail());
+                authData.put("fullName", user.getFullName());
+                authData.put("phone", user.getPhone());
+                authData.put("role", user.getRole());
+                authData.put("emailVerified", true);
+                authData.put("phoneVerified", Boolean.TRUE.equals(user.getPhoneVerified()));
+                return ResponseEntity.ok(Map.of(
+                        "status", 200,
+                        "success", true,
+                        "message", "Xác thực OTP thành công",
+                        "data", authData
+                ));
+            }
         }
-
         return ResponseEntity.ok(Map.of(
                 "status", 200,
+                "success", true,
                 "message", "Xác thực OTP thành công"
         ));
     }
@@ -141,6 +165,67 @@ public class AuthApiController {
                 "status", 200,
                 "success", true,
                 "message", "Đăng xuất thành công."
+        ));
+    }
+
+    @PostMapping("/phone/send-otp")
+    public ResponseEntity<Map<String, Object>> sendPhoneOtp(@RequestBody Map<String, String> request) {
+        String phone = request.get("phone");
+        if (phone == null || phone.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", 400,
+                    "success", false,
+                    "message", "Số điện thoại không được để trống"
+            ));
+        }
+        boolean sent = twilioVerifyService.sendSmsOtp(phone.trim());
+        if (sent) {
+            return ResponseEntity.ok(Map.of(
+                    "status", 200,
+                    "success", true,
+                    "message", "Mã xác thực OTP đã được gửi đến số điện thoại của bạn"
+            ));
+        } else {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
+                    "status", 500,
+                    "success", false,
+                    "message", "Không thể gửi SMS OTP. Vui lòng kiểm tra lại số điện thoại hoặc thử lại sau"
+            ));
+        }
+    }
+
+    @PostMapping("/phone/verify-otp")
+    public ResponseEntity<Map<String, Object>> verifyPhoneOtp(@RequestBody Map<String, String> request) {
+        String phone = request.get("phone");
+        String otp = request.get("otp");
+        String email = request.get("email"); // Email tài khoản đang đăng nhập
+        if (phone == null || phone.isBlank() || otp == null || otp.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", 400,
+                    "success", false,
+                    "message", "Vui lòng nhập đầy đủ số điện thoại và mã OTP"
+            ));
+        }
+        boolean isValid = twilioVerifyService.checkSmsOtp(phone.trim(), otp.trim());
+        if (!isValid) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", 400,
+                    "success", false,
+                    "message", "Mã OTP không chính xác hoặc đã hết hạn"
+            ));
+        }
+        // Cập nhật số điện thoại và phone_verified = true cho tài khoản
+        if (email != null && !email.isBlank()) {
+            userRepository.findByEmail(email.trim()).ifPresent(user -> {
+                user.setPhone(phone.trim());
+                user.setPhoneVerified(true);
+                userRepository.save(user);
+            });
+        }
+        return ResponseEntity.ok(Map.of(
+                "status", 200,
+                "success", true,
+                "message", "Xác thực số điện thoại thành công!"
         ));
     }
 }
