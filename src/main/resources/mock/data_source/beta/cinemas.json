@@ -1,6 +1,7 @@
 {
   "provider_code": "BETA",
   "provider_name": "Beta Cinemas",
+  "logo_url": "https://lichchieu.betacorp.vn/Content/img/logoBetaCineplex.png",
   "hotline": "1900636807",
   "total_cinemas": 22,
   "cinemas": [

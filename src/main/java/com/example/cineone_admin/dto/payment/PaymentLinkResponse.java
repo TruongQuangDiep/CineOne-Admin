@@ -14,4 +14,6 @@ public class PaymentLinkResponse {
     private String checkoutUrl;
     private String qrCode;
     private String status;
+    private Long expiredAt;
+    private Long remainingSeconds;
 }

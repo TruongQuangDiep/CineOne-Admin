@@ -38,6 +38,7 @@ class KnowledgeBaseSupportControllerIntegrationTests {
     @Autowired private SupportRequestRepository supportRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private MembershipTierRepository membershipTierRepository;
+    @Autowired private NotificationRepository notificationRepository;
 
     private MockMvc mvc;
     private User testUser;
@@ -45,6 +46,7 @@ class KnowledgeBaseSupportControllerIntegrationTests {
 
     @BeforeEach
     void setup() {
+        notificationRepository.deleteAll();
         supportRepository.deleteAll();
         kbRepository.deleteAll();
         userRepository.deleteAll();

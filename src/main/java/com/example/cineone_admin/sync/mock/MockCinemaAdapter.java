@@ -53,7 +53,8 @@ public final class MockCinemaAdapter implements CinemaSyncAdapter {
 
     private SyncResultDTO normalize(SyncRequestDTO request, LocalDate referenceDate) throws IOException {
         Set<ProviderEntityType> scope = request.entityTypes();
-        var brand = new CinemaBrandDTO(code, name, null, CinemaBrandStatus.ACTIVE);
+        String brandLogoUrl = scope.contains(CINEMA_BRAND) ? reader.readBrandLogoUrl(code, json) : null;
+        var brand = new CinemaBrandDTO(code, name, brandLogoUrl, CinemaBrandStatus.ACTIVE);
         List<CinemaDTO> cinemas = new ArrayList<>();
         List<RoomDTO> rooms = new ArrayList<>();
         List<SeatDTO> seats = new ArrayList<>();

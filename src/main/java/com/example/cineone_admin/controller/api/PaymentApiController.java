@@ -7,12 +7,14 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import vn.payos.type.Webhook;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/payments")
 @RequiredArgsConstructor
+@Slf4j
 public class PaymentApiController {
 
     private final PaymentService paymentService;
@@ -27,6 +29,7 @@ public class PaymentApiController {
                     .data(response)
                     .build());
         } catch (Exception e) {
+            log.error("Lỗi tạo link thanh toán payOS cho booking #{}: {}", bookingId, e.getMessage(), e);
             return ResponseEntity.badRequest().body(ApiResponse.<PaymentLinkResponse>builder()
                     .status(400)
                     .message("Không thể tạo link thanh toán: " + e.getMessage())
@@ -53,5 +56,23 @@ public class PaymentApiController {
                 .message("Lấy trạng thái thanh toán thành công")
                 .data(status)
                 .build());
+    }
+
+    @PostMapping("/cancel/{bookingId}")
+    public ResponseEntity<ApiResponse<Void>> cancelPayment(
+            @PathVariable Long bookingId,
+            @RequestParam(defaultValue = "false") boolean expired) {
+        try {
+            paymentService.cancelPaymentByBookingId(bookingId, expired);
+            return ResponseEntity.ok(ApiResponse.<Void>builder()
+                    .status(200)
+                    .message(expired ? "Đã ghi nhận hết hạn thanh toán" : "Đã hủy giao dịch và giải phóng ghế")
+                    .build());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(ApiResponse.<Void>builder()
+                    .status(400)
+                    .message(e.getMessage())
+                    .build());
+        }
     }
 }

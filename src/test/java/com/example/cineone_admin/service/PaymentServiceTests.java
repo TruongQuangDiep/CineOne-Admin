@@ -15,6 +15,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import com.example.cineone_admin.enums.BookingStatus;
+import com.example.cineone_admin.repository.BookingRepository;
+import com.example.cineone_admin.repository.BookingSeatRepository;
+import com.example.cineone_admin.repository.VoucherUsageRepository;
+import vn.payos.PayOS;
+import java.util.Collections;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -28,8 +34,13 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class PaymentServiceTests {
 
-    @Mock
-    private PaymentRepository paymentRepository;
+    @Mock private PaymentRepository paymentRepository;
+    @Mock private BookingRepository bookingRepository;
+    @Mock private PayOS payOS;
+    @Mock private TicketService ticketService;
+    @Mock private BookingSeatRepository bookingSeatRepository;
+    @Mock private SeatHoldService seatHoldService;
+    @Mock private VoucherUsageRepository voucherUsageRepository;
 
     @InjectMocks
     private PaymentService paymentService;
@@ -84,5 +95,64 @@ class PaymentServiceTests {
 
         assertEquals(PaymentStatus.FAILED, mockPayment.getStatus());
         verify(paymentRepository, times(1)).save(mockPayment);
+    }
+
+    @Test
+    void createPaymentLink_ThrowsWhenHoldExpired() {
+        Booking booking = new Booking();
+        booking.setBookingId(55L);
+        booking.setStatus(BookingStatus.HELD);
+        booking.setHoldExpiresAt(LocalDateTime.now().minusMinutes(1));
+        when(bookingRepository.findById(55L)).thenReturn(Optional.of(booking));
+        assertThrows(IllegalStateException.class, () -> paymentService.createPaymentLink(55L));
+    }
+    @Test
+    void cancelPaymentByBookingId_WhenNotExpired_MarksCancelledAndDeletesVoucher() throws Exception {
+        Booking booking = new Booking();
+        booking.setBookingId(55L);
+        booking.setStatus(BookingStatus.HELD);
+        Payment payment = new Payment();
+        payment.setPaymentId(100L);
+        payment.setBooking(booking);
+        payment.setOrderCode("123456");
+        payment.setStatus(PaymentStatus.PENDING);
+        when(bookingRepository.findById(55L)).thenReturn(Optional.of(booking));
+        when(paymentRepository.findByBooking(booking)).thenReturn(Optional.of(payment));
+        when(payOS.getPaymentLinkInformation(123456L)).thenReturn(null);
+        when(bookingSeatRepository.findByBooking_BookingId(55L)).thenReturn(Collections.emptyList());
+        paymentService.cancelPaymentByBookingId(55L, false);
+        assertEquals(BookingStatus.CANCELLED, booking.getStatus());
+        assertEquals(PaymentStatus.CANCELLED, payment.getStatus());
+        verify(payOS).cancelPaymentLink(eq(123456L), eq("Người dùng hủy thanh toán"));
+        verify(voucherUsageRepository).deleteByBooking_BookingId(55L);
+        verify(bookingRepository).save(booking);
+        verify(paymentRepository).save(payment);
+    }
+    @Test
+    void cancelPaymentByBookingId_WhenExpiredTrue_MarksExpired() throws Exception {
+        Booking booking = new Booking();
+        booking.setBookingId(56L);
+        booking.setStatus(BookingStatus.PENDING);
+        Payment payment = new Payment();
+        payment.setBooking(booking);
+        payment.setOrderCode("654321");
+        payment.setStatus(PaymentStatus.PENDING);
+        when(bookingRepository.findById(56L)).thenReturn(Optional.of(booking));
+        when(paymentRepository.findByBooking(booking)).thenReturn(Optional.of(payment));
+        when(payOS.getPaymentLinkInformation(654321L)).thenReturn(null);
+        when(bookingSeatRepository.findByBooking_BookingId(56L)).thenReturn(Collections.emptyList());
+        paymentService.cancelPaymentByBookingId(56L, true);
+        assertEquals(BookingStatus.EXPIRED, booking.getStatus());
+        assertEquals(PaymentStatus.EXPIRED, payment.getStatus());
+        verify(payOS).cancelPaymentLink(eq(654321L), eq("Hết thời gian giữ ghế 10 phút"));
+    }
+    @Test
+    void processExpiredBooking_SkipsWhenAlreadyConfirmed() {
+        Booking confirmed = new Booking();
+        confirmed.setBookingId(77L);
+        confirmed.setStatus(BookingStatus.CONFIRMED);
+        when(bookingRepository.findById(77L)).thenReturn(Optional.of(confirmed));
+        paymentService.processExpiredBooking(77L);
+        verifyNoInteractions(payOS, voucherUsageRepository, ticketService);
     }
 }

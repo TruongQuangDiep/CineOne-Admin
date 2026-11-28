@@ -111,7 +111,7 @@ class CatalogControllerIntegrationTests {
         assertEquals(0, catalog.movies("%", "", null, 0).getTotalElements());
         assertEquals(0, catalog.cinemas("_", null, "", 0).getTotalElements());
         assertEquals(0, catalog.fnb("' or 1=1 --", "", null, "", 0).getTotalElements());
-        for (int i = 0; i < 11; i++) { Movie m = new Movie(); m.setTitle("Paging " + i); m.setDuration(90); persist(m); }
+        for (int i = 0; i < 11; i++) { Movie m = new Movie(); m.setTitle("Paging " + i); m.setDuration(90); m.setStatus("COMING_SOON"); persist(m); }
         em.flush();
         mvc.perform(get("/movies").param("q", "Paging").param("status", "COMING_SOON"))
                 .andExpect(status().isOk()).andExpect(content().string(containsString("q=Paging")))
