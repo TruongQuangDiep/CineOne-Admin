@@ -6,6 +6,7 @@ import com.example.cineone_admin.entity.User;
 import com.example.cineone_admin.entity.Voucher;
 import com.example.cineone_admin.entity.VoucherMembershipTier;
 import com.example.cineone_admin.entity.VoucherUsage;
+import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.repository.MembershipTierRepository;
 import com.example.cineone_admin.repository.UserRepository;
 import com.example.cineone_admin.repository.VoucherMembershipTierRepository;
@@ -146,6 +147,7 @@ public class VoucherService {
 
     @Transactional
     public VoucherResponse createVoucher(VoucherRequest request) {
+        validateVoucherDates(request);
         if (voucherRepository.existsByCode(request.getCode())) {
             throw new RuntimeException("Mã voucher đã tồn tại: " + request.getCode());
         }
@@ -160,6 +162,7 @@ public class VoucherService {
 
     @Transactional
     public VoucherResponse updateVoucher(Long id, VoucherRequest request) {
+        validateVoucherDates(request);
         Voucher voucher = getVoucherEntity(id);
         if (!voucher.getCode().equalsIgnoreCase(request.getCode()) && voucherRepository.existsByCode(request.getCode())) {
             throw new RuntimeException("Mã voucher đã tồn tại: " + request.getCode());
@@ -169,6 +172,13 @@ public class VoucherService {
         voucherMembershipTierRepository.deleteByVoucher_VoucherId(id);
         saveMembershipTiers(savedVoucher, request.getMembershipTierIds());
         return mapToResponse(savedVoucher);
+    }
+
+    private void validateVoucherDates(VoucherRequest request) {
+        if (request.getStartAt() != null && request.getEndAt() != null
+                && !request.getEndAt().isAfter(request.getStartAt())) {
+            throw new BusinessException("Thời gian kết thúc phải sau thời gian bắt đầu.");
+        }
     }
 
     @Transactional
@@ -208,7 +218,26 @@ public class VoucherService {
             return result;
         }
 
-        Voucher v = opt.get();
+        return evaluateVoucher(opt.get(), subtotal, getAuthenticatedUser());
+    }
+
+    @Transactional
+    public VoucherUsage prepareVoucherUsage(String code, long subtotal, User user) {
+        Voucher voucher = voucherRepository.findForRedemption(code.trim())
+                .orElseThrow(() -> new BusinessException("Mã voucher không tồn tại."));
+        Map<String, Object> result = evaluateVoucher(voucher, subtotal, user);
+        if (!Boolean.TRUE.equals(result.get("success"))) {
+            throw new BusinessException((String) result.get("message"));
+        }
+        VoucherUsage usage = new VoucherUsage();
+        usage.setVoucher(voucher);
+        usage.setUser(user);
+        usage.setDiscountAmount(BigDecimal.valueOf((Long) result.get("discountAmount")));
+        return usage;
+    }
+
+    private Map<String, Object> evaluateVoucher(Voucher v, long subtotal, User user) {
+        Map<String, Object> result = new HashMap<>();
         LocalDateTime now = LocalDateTime.now();
         if (!"ACTIVE".equalsIgnoreCase(v.getStatus())) {
             result.put("success", false);
@@ -245,7 +274,6 @@ public class VoucherService {
             }
         }
 
-        User user = getAuthenticatedUser();
         if (user != null && voucherUsageRepository.existsByVoucher_VoucherIdAndUser_UserId(v.getVoucherId(), user.getUserId())) {
             result.put("success", false);
             result.put("message", "Bạn đã sử dụng mã giảm giá này rồi.");
@@ -291,9 +319,7 @@ public class VoucherService {
             discount = v.getDiscountValue().longValue();
         }
 
-        if (discount > subtotal) {
-            discount = subtotal;
-        }
+        discount = Math.max(0, Math.min(discount, subtotal));
 
         long finalAmount = Math.max(0, subtotal - discount);
         result.put("success", true);

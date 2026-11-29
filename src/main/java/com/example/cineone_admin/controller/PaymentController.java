@@ -1,8 +1,10 @@
 package com.example.cineone_admin.controller;
 
 import com.example.cineone_admin.enums.PaymentStatus;
+import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.service.PaymentService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Controller;
@@ -10,10 +12,21 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import java.util.List;
+
 @Controller
 @RequestMapping("/payments")
 @RequiredArgsConstructor
+@Slf4j
 public class PaymentController {
+
+    private static final List<PaymentStatus> ALLOWED_STATUSES = List.of(
+            PaymentStatus.PENDING,
+            PaymentStatus.SUCCESS,
+            PaymentStatus.FAILED,
+            PaymentStatus.CANCELLED,
+            PaymentStatus.EXPIRED
+    );
 
     private final PaymentService paymentService;
 
@@ -32,7 +45,7 @@ public class PaymentController {
         model.addAttribute("paymentsPage", paymentsPage);
         model.addAttribute("keyword", keyword);
         model.addAttribute("status", status);
-        model.addAttribute("statuses", PaymentStatus.values());
+        model.addAttribute("statuses", ALLOWED_STATUSES);
         return "payments/list";
     }
 
@@ -42,20 +55,23 @@ public class PaymentController {
         model.addAttribute("activeMenu", "payments");
         model.addAttribute("payment", paymentService.mapToResponse(payment));
         model.addAttribute("paymentEntity", payment);
-        model.addAttribute("statuses", PaymentStatus.values());
+        model.addAttribute("statuses", paymentService.allowedStatusChanges(payment));
         return "payments/detail";
     }
 
     @PostMapping("/{id}/status")
     public String updateStatus(
             @PathVariable("id") Long id,
-            @RequestParam("status") PaymentStatus status,
+            @RequestParam(name = "status", required = false) PaymentStatus status,
             RedirectAttributes redirectAttributes) {
         try {
             paymentService.updatePaymentStatus(id, status);
             redirectAttributes.addFlashAttribute("successMessage", "Cập nhật trạng thái thanh toán thành công!");
+        } catch (BusinessException e) {
+            redirectAttributes.addFlashAttribute("errorMessage", e.getMessage());
         } catch (Exception e) {
-            redirectAttributes.addFlashAttribute("errorMessage", "Lỗi: " + e.getMessage());
+            log.error("Không thể cập nhật thanh toán {} sang {}", id, status, e);
+            redirectAttributes.addFlashAttribute("errorMessage", "Không thể lưu trạng thái thanh toán. Vui lòng thử lại.");
         }
         return "redirect:/payments/" + id;
     }

@@ -3,13 +3,22 @@
 <body><div id="catalog-content">
     <div th:replace="~{catalog/fragments :: heading('QUẢN LÝ SUẤT CHIẾU')}"></div>
     <form th:action="@{/showtimes}" method="get" class="card border-0 shadow-sm p-3 mb-4 catalog-filters catalog-showtime-filters">
-        <div><label for="cinema" class="form-label">Tên rạp</label><input id="cinema" name="cinema" th:value="${cinema}" maxlength="255" class="form-control" placeholder="Tìm rạp..."></div>
-        <div><label for="movie" class="form-label">Tên phim</label><input id="movie" name="movie" th:value="${movie}" maxlength="255" class="form-control" placeholder="Tìm tên phim..."></div>
+        <div><label for="cinema" class="form-label">Tên rạp</label><input id="cinema" name="cinema" th:value="${cinema}" maxlength="255" class="form-control" th:classappend="${filterErrorField == 'cinema'} ? 'is-invalid'" th:attr="aria-invalid=${filterErrorField == 'cinema' ? 'true' : null},aria-describedby=${filterErrorField == 'cinema' ? 'cinema-error' : null}" placeholder="Tìm rạp...">
+            <div id="cinema-error" class="invalid-feedback" role="alert" th:if="${filterErrorField == 'cinema'}" th:text="${filterError}"></div>
+        </div>
+        <div><label for="movie" class="form-label">Tên phim</label><input id="movie" name="movie" th:value="${movie}" maxlength="255" class="form-control" th:classappend="${filterErrorField == 'movie'} ? 'is-invalid'" th:attr="aria-invalid=${filterErrorField == 'movie' ? 'true' : null},aria-describedby=${filterErrorField == 'movie' ? 'movie-error' : null}" placeholder="Tìm tên phim...">
+            <div id="movie-error" class="invalid-feedback" role="alert" th:if="${filterErrorField == 'movie'}" th:text="${filterError}"></div>
+        </div>
         <div><label for="date" class="form-label">Ngày</label><input id="date" name="date" type="date" th:value="${date}" class="form-control"></div>
-        <div><label for="status" class="form-label">Trạng thái</label><select id="status" name="status" class="form-select"><option value="">Tất cả</option><option th:each="s : ${ {'OPEN','CLOSED','CANCELLED','ENDED'} }" th:value="${s}" th:text="${s}" th:selected="${status == s}"></option></select></div>
+        <div><label for="status" class="form-label">Trạng thái</label><select id="status" name="status" class="form-select"
+                th:classappend="${filterErrorField == 'status'} ? 'is-invalid'"
+                th:attr="aria-invalid=${filterErrorField == 'status' ? 'true' : null},aria-describedby=${filterErrorField == 'status' ? 'status-error' : null}">
+            <option th:if="${filterErrorField == 'status'}" th:value="${status}" th:text="${status}" selected disabled></option><option value="">Tất cả</option><option th:each="s : ${ {'OPEN','CLOSED','CANCELLED','ENDED'} }" th:value="${s}" th:text="${s}" th:selected="${status == s}"></option></select>
+            <div id="status-error" class="invalid-feedback" role="alert" th:if="${filterErrorField == 'status'}" th:text="${filterError}"></div>
+        </div>
         <div class="d-flex gap-2 align-items-end"><button class="btn btn-primary">Lọc</button><a th:href="@{/showtimes}" class="btn btn-outline-secondary">Đặt lại</a></div>
     </form>
-    <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
+    <div th:if="${items != null}" class="card border-0 shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0">
         <thead class="table-light"><tr><th>Poster</th><th>Phim</th><th>Rạp</th><th>Phòng</th><th>Bắt đầu</th><th>Kết thúc</th><th>Giá cơ bản</th><th>Trạng thái</th></tr></thead>
         <tbody><tr th:each="s : ${items.content}">
             <td><span th:replace="~{catalog/fragments :: image(${s.movie.posterUrl}, ${s.movie.title})}"></span></td>

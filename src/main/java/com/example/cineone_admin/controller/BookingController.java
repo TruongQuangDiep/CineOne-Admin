@@ -1,9 +1,10 @@
 package com.example.cineone_admin.controller;
 
-import com.example.cineone_admin.dto.booking.UpdateBookingStatusRequest;
 import com.example.cineone_admin.enums.BookingStatus;
+import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.service.BookingService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Controller;
@@ -11,10 +12,20 @@ import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import java.util.List;
+
 @Controller
 @RequestMapping("/bookings")
 @RequiredArgsConstructor
+@Slf4j
 public class BookingController {
+
+    private static final List<BookingStatus> ALLOWED_STATUSES = List.of(
+            BookingStatus.HELD,
+            BookingStatus.CONFIRMED,
+            BookingStatus.CANCELLED,
+            BookingStatus.EXPIRED
+    );
 
     private final BookingService bookingService;
 
@@ -33,7 +44,7 @@ public class BookingController {
         model.addAttribute("bookingsPage", bookingsPage);
         model.addAttribute("keyword", keyword);
         model.addAttribute("status", status);
-        model.addAttribute("statuses", BookingStatus.values());
+        model.addAttribute("statuses", ALLOWED_STATUSES);
         return "bookings/list";
     }
 
@@ -48,7 +59,10 @@ public class BookingController {
         model.addAttribute("activeMenu", supportId != null ? "support" : "bookings");
         model.addAttribute("booking", bookingResponse);
         model.addAttribute("bookingEntity", booking);
-        model.addAttribute("statuses", BookingStatus.values());
+        int lineSubtotalComparison = bookingService.compareLineSubtotal(booking);
+        model.addAttribute("hasSubtotalMismatch", lineSubtotalComparison != 0);
+        model.addAttribute("hasUnverifiedSeatPrices", bookingService.hasUnverifiedSeatPrices(booking, lineSubtotalComparison));
+        model.addAttribute("statuses", bookingService.allowedStatusChanges(booking));
         model.addAttribute("supportId", supportId);
         return "bookings/detail";
     }
@@ -57,13 +71,16 @@ public class BookingController {
     public String updateStatus(
             @PathVariable("id") Long id,
             @RequestParam(name = "supportId", required = false) Long supportId,
-            @ModelAttribute UpdateBookingStatusRequest request,
+            @RequestParam(name = "status", required = false) BookingStatus status,
             RedirectAttributes redirectAttributes) {
         try {
-            bookingService.updateBookingStatus(id, request);
+            bookingService.updateBookingStatus(id, status);
             redirectAttributes.addFlashAttribute("successMessage", "Cập nhật trạng thái đơn vé thành công!");
+        } catch (BusinessException e) {
+            redirectAttributes.addFlashAttribute("errorMessage", e.getMessage());
         } catch (Exception e) {
-            redirectAttributes.addFlashAttribute("errorMessage", "Lỗi: " + e.getMessage());
+            log.error("Không thể cập nhật đơn vé {} sang {}", id, status, e);
+            redirectAttributes.addFlashAttribute("errorMessage", "Không thể lưu trạng thái đơn vé. Vui lòng thử lại.");
         }
         if (supportId != null) {
             return "redirect:/bookings/" + id + "?supportId=" + supportId;

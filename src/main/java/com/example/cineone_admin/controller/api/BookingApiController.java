@@ -1,7 +1,9 @@
 package com.example.cineone_admin.controller.api;
 
 import com.example.cineone_admin.dto.common.ApiResponse;
+import com.example.cineone_admin.dto.booking.CreateBookingRequest;
 import com.example.cineone_admin.service.BookingService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -18,7 +20,7 @@ public class BookingApiController {
 
     @PostMapping
     public ResponseEntity<ApiResponse<Map<String, Object>>> createBooking(
-            @RequestBody Map<String, Object> request,
+            @Valid @RequestBody CreateBookingRequest request,
             Authentication authentication) {
         Map<String, Object> bookingResult = bookingService.createBookingFromMobile(request, authentication);
         return ResponseEntity.ok(ApiResponse.<Map<String, Object>>builder()
