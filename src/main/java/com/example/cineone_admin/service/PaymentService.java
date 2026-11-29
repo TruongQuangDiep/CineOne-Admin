@@ -8,6 +8,7 @@ import com.example.cineone_admin.entity.Payment;
 import com.example.cineone_admin.enums.BookingStatus;
 import com.example.cineone_admin.enums.PaymentStatus;
 import com.example.cineone_admin.exception.ResourceNotFoundException;
+import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.repository.BookingRepository;
 import com.example.cineone_admin.repository.BookingSeatRepository;
 import com.example.cineone_admin.repository.PaymentRepository;
@@ -29,12 +30,14 @@ import org.springframework.web.client.RestTemplate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.payos.PayOS;
 import vn.payos.type.Webhook;
+import vn.payos.type.PaymentLinkData;
 import vn.payos.type.WebhookData;
 import org.springframework.web.client.HttpStatusCodeException;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -90,13 +93,34 @@ public class PaymentService {
         return mapToResponse(getPaymentEntity(id));
     }
 
+    public List<PaymentStatus> allowedStatusChanges(Payment payment) {
+        return List.of(
+                PaymentStatus.PENDING,
+                PaymentStatus.SUCCESS,
+                PaymentStatus.FAILED,
+                PaymentStatus.CANCELLED,
+                PaymentStatus.EXPIRED
+        );
+    }
+
     @Transactional
     public void updatePaymentStatus(Long id, PaymentStatus status) {
         Payment payment = getPaymentEntity(id);
-        if (status != null) {
-            payment.setStatus(status);
+        if (status == null || !allowedStatusChanges(payment).contains(status)) {
+            throw new BusinessException("Không thể chuyển giao dịch sang trạng thái đã chọn.");
+        }
+        payment.setStatus(status);
+        if (status == PaymentStatus.SUCCESS && payment.getPaidAt() == null) {
+            payment.setPaidAt(LocalDateTime.now());
         }
         paymentRepository.save(payment);
+    }
+
+    private boolean isVerifiedPaid(Payment payment, long orderCode, PaymentLinkData info) {
+        return info != null && Long.valueOf(orderCode).equals(info.getOrderCode())
+                && "PAID".equalsIgnoreCase(info.getStatus()) && info.getAmountPaid() != null
+                && payment.getAmount().compareTo(BigDecimal.valueOf(info.getAmountPaid())) == 0
+                && payment.getAmount().compareTo(payment.getBooking().getTotalAmount()) == 0;
     }
 
     public PaymentResponse mapToResponse(Payment payment) {
@@ -130,13 +154,12 @@ public class PaymentService {
 
         @Transactional
     public PaymentLinkResponse createPaymentLink(Long bookingId) throws Exception {
-        Booking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt vé #" + bookingId));
+        Booking booking = lockBooking(bookingId);
 
         if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.EXPIRED) {
             throw new IllegalStateException("Đơn đặt vé đã bị hủy hoặc hết thời gian giữ ghế.");
         }
-        if (booking.getStatus() == BookingStatus.CONFIRMED) {
+        if (booking.getStatus().isConfirmed()) {
             throw new IllegalStateException("Đơn đặt vé đã được thanh toán.");
         }
 
@@ -150,24 +173,33 @@ public class PaymentService {
         }
         long expiredAtEpoch = expiresAt.atZone(ZoneId.systemDefault()).toEpochSecond();
 
-        // Nếu đơn này đã từng tạo Payment PENDING trước đó, trả lại link hiện có (tránh lỗi trùng booking_id)
-        Payment existingPayment = paymentRepository.findByBooking(booking).orElse(null);
-        if (existingPayment != null && existingPayment.getStatus() == PaymentStatus.PENDING
+        // Giữ link đang mở và đối soát trước khi thay mã giao dịch hiện có.
+        Payment existingPayment = paymentRepository.findByBookingForUpdate(booking).orElse(null);
+        if (existingPayment != null && (existingPayment.getStatus() == PaymentStatus.PENDING
+                || existingPayment.getStatus() == PaymentStatus.PROCESSING)
                 && existingPayment.getOrderCode() != null) {
-            try {
-                long oldOrderCode = Long.parseLong(existingPayment.getOrderCode());
-                vn.payos.type.PaymentLinkData existingInfo = payOS.getPaymentLinkInformation(oldOrderCode);
-                if (existingInfo != null && "PENDING".equalsIgnoreCase(existingInfo.getStatus())) {
-                    return PaymentLinkResponse.builder()
-                            .orderCode(oldOrderCode)
-                            .checkoutUrl(existingPayment.getPaymentUrl())
-                            .qrCode("") // Mobile có thể fallback checkoutUrl nếu rỗng, hoặc tạo mới bên dưới nếu chưa có qrCode
-                            .status(existingInfo.getStatus())
-                            .expiredAt(expiredAtEpoch)
-                            .remainingSeconds(remainingSeconds)
-                            .build();
+            long existingOrderCode = Long.parseLong(existingPayment.getOrderCode());
+            PaymentLinkData info = payOS.getPaymentLinkInformation(existingOrderCode);
+            String gatewayStatus = info == null ? null : info.getStatus();
+            if ("PAID".equalsIgnoreCase(gatewayStatus)) {
+                if (!isVerifiedPaid(existingPayment, existingOrderCode, info)) {
+                    throw new BusinessException("Số tiền giao dịch trên payOS chưa khớp với đơn vé.");
                 }
-            } catch (Exception ignored) { }
+                confirmBookingPaid(booking, existingPayment);
+            }
+            if ("PENDING".equalsIgnoreCase(gatewayStatus) || "PAID".equalsIgnoreCase(gatewayStatus)) {
+                return PaymentLinkResponse.builder()
+                        .orderCode(existingOrderCode)
+                        .checkoutUrl(existingPayment.getPaymentUrl())
+                        .qrCode("")
+                        .status(gatewayStatus)
+                        .expiredAt(expiredAtEpoch)
+                        .remainingSeconds(remainingSeconds)
+                        .build();
+            }
+            if (!"CANCELLED".equalsIgnoreCase(gatewayStatus) && !"EXPIRED".equalsIgnoreCase(gatewayStatus)) {
+                throw new BusinessException("Chưa xác định được trạng thái link thanh toán hiện tại. Vui lòng thử lại.");
+            }
         }
 
         long orderCode = System.currentTimeMillis() % 1000000000L;
@@ -294,7 +326,11 @@ public class PaymentService {
 
         String orderCode = String.valueOf(webhookData.getOrderCode());
 
-        Payment payment = paymentRepository.findByOrderCode(orderCode)
+        Long bookingId = paymentRepository.findBookingIdByOrderCode(orderCode)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch: " + orderCode));
+        Booking booking = lockBooking(bookingId);
+        Payment payment = paymentRepository.findByBookingForUpdate(booking)
+                .filter(candidate -> orderCode.equals(candidate.getOrderCode()))
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy giao dịch: " + orderCode));
 
         if (payment.getStatus() == PaymentStatus.SUCCESS) {
@@ -302,30 +338,15 @@ public class PaymentService {
         }
 
         if ("00".equals(webhookBody.getCode())) {
-            payment.setStatus(PaymentStatus.SUCCESS);
-            payment.setPaidAt(LocalDateTime.now());
-            paymentRepository.save(payment);
-
-            Booking booking = payment.getBooking();
-            if (booking != null) {
-                booking.setStatus(BookingStatus.CONFIRMED);
-                bookingRepository.save(booking);
-                ticketService.createTicketForBooking(booking);
-                List<BookingSeat> bSeats = bookingSeatRepository.findByBooking_BookingId(booking.getBookingId());
-                List<Long> seatIds = bSeats.stream().map(bs -> bs.getSeat().getSeatId()).toList();
-                if (!seatIds.isEmpty() && booking.getShowtime() != null) {
-                    seatHoldService.markSeatsAsBooked(booking.getShowtime().getShowtimeId(), seatIds, booking.getUser().getUserId());
-                }
-            }
+            confirmBookingPaid(booking, payment);
         }
     }
 
         @Transactional
     public Map<String, Object> getPaymentStatusByBookingId(Long bookingId) {
-        Booking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt vé #" + bookingId));
+        Booking booking = lockBooking(bookingId);
 
-        Payment payment = paymentRepository.findByBooking(booking).orElse(null);
+        Payment payment = paymentRepository.findByBookingForUpdate(booking).orElse(null);
 
         if (booking.getStatus() == BookingStatus.HELD || booking.getStatus() == BookingStatus.PENDING) {
             if (payment != null && payment.getOrderCode() != null) {
@@ -361,7 +382,7 @@ public class PaymentService {
         statusMap.put("bookingCode", booking.getBookingCode());
         statusMap.put("bookingStatus", booking.getStatus() != null ? booking.getStatus().name() : "HELD");
 
-        boolean isConfirmed = booking.getStatus() == BookingStatus.CONFIRMED;
+        boolean isConfirmed = booking.getStatus().isConfirmed();
         String currentStatus;
         if (isConfirmed) {
             currentStatus = "SUCCESS";
@@ -383,17 +404,16 @@ public class PaymentService {
 
     @Transactional
     public void cancelPaymentByBookingId(Long bookingId, boolean isExpired) {
-        Booking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt vé #" + bookingId));
+        Booking booking = lockBooking(bookingId);
 
-        if (booking.getStatus() == BookingStatus.CONFIRMED) {
+        if (booking.getStatus().isConfirmed()) {
             throw new IllegalStateException("Đơn đặt vé đã thanh toán thành công, không thể hủy.");
         }
         if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.EXPIRED) {
             return;
         }
 
-        Payment payment = paymentRepository.findByBooking(booking).orElse(null);
+        Payment payment = paymentRepository.findByBookingForUpdate(booking).orElse(null);
         // Kiểm tra lần cuối với payOS đề phòng khách vừa thanh toán xong trước khi bấm hủy
         if (payment != null && payment.getOrderCode() != null) {
             try {
@@ -416,11 +436,11 @@ public class PaymentService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void processExpiredBooking(Long bookingId) {
-        Booking booking = bookingRepository.findById(bookingId).orElse(null);
+        Booking booking = bookingRepository.findForPaymentUpdate(bookingId).orElse(null);
         if (booking == null) return;
         if (booking.getStatus() != BookingStatus.HELD && booking.getStatus() != BookingStatus.PENDING) return;
 
-        Payment payment = paymentRepository.findByBooking(booking).orElse(null);
+        Payment payment = paymentRepository.findByBookingForUpdate(booking).orElse(null);
         if (payment != null && payment.getOrderCode() != null) {
             try {
                 long orderCode = Long.parseLong(payment.getOrderCode());
@@ -439,13 +459,18 @@ public class PaymentService {
         log.info("[PaymentExpirationWorker] Đã tự động hết hạn đơn #{} (Cập nhật DB + Đóng link payOS + Nhả ghế/voucher).", bookingId);
     }
 
+    private Booking lockBooking(Long bookingId) {
+        return bookingRepository.findForPaymentUpdate(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn đặt vé #" + bookingId));
+    }
+
     private void confirmBookingPaid(Booking booking, Payment payment) {
         if (payment != null && payment.getStatus() != PaymentStatus.SUCCESS) {
             payment.setStatus(PaymentStatus.SUCCESS);
             payment.setPaidAt(LocalDateTime.now());
             paymentRepository.save(payment);
         }
-        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+        if (!booking.getStatus().isConfirmed()) {
             booking.setStatus(BookingStatus.CONFIRMED);
             bookingRepository.save(booking);
         }
@@ -474,7 +499,7 @@ public class PaymentService {
             payment.setStatus(targetPaymentStatus);
             paymentRepository.save(payment);
         }
-        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+        if (!booking.getStatus().isConfirmed()) {
             booking.setStatus(targetBookingStatus);
             bookingRepository.save(booking);
         }

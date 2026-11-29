@@ -90,6 +90,8 @@
                         <div class="col-md-6">
                             <label class="form-label fw-semibold">Thời gian kết thúc</label>
                             <input type="datetime-local" th:field="*{endAt}" class="form-control" required>
+                            <div id="endAtError" class="invalid-feedback">Thời gian kết thúc phải sau thời gian bắt đầu.</div>
+                            <small id="endAtHint" class="text-muted">Vui lòng chọn thời gian bắt đầu trước.</small>
                         </div>
 
                         <div class="col-md-6">
@@ -222,6 +224,67 @@
             tierAllCheckbox.checked = false;
             updateTierState(false);
         }
+    })();
+
+    // Ràng buộc thời gian kết thúc: phải chọn thời gian bắt đầu trước & chỉ chọn được thời gian sau thời gian bắt đầu
+    (function () {
+        const startAtInput = document.getElementById('startAt');
+        const endAtInput = document.getElementById('endAt');
+        const endAtHint = document.getElementById('endAtHint');
+        if (!startAtInput || !endAtInput) return;
+
+        function pad(n) {
+            return String(n).padStart(2, '0');
+        }
+
+        function addOneMinute(dtStr) {
+            const parts = dtStr.split('T');
+            if (parts.length !== 2) return dtStr;
+            const [y, m, d] = parts[0].split('-').map(Number);
+            const [hh, mm] = parts[1].split(':').map(Number);
+            const date = new Date(y, m - 1, d, hh, mm + 1);
+            return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+        }
+
+        function syncEndAtConstraint() {
+            const startVal = startAtInput.value;
+            if (!startVal) {
+                endAtInput.value = '';
+                endAtInput.disabled = true;
+                endAtInput.removeAttribute('min');
+                endAtInput.setCustomValidity('');
+                if (endAtHint) endAtHint.textContent = 'Vui lòng chọn thời gian bắt đầu trước.';
+                return;
+            }
+            const minEnd = addOneMinute(startVal);
+            endAtInput.disabled = false;
+            endAtInput.min = minEnd;
+            if (endAtHint) endAtHint.textContent = 'Chỉ chọn được thời gian sau thời gian bắt đầu.';
+            if (endAtInput.value && endAtInput.value <= startVal) {
+                endAtInput.value = '';
+            }
+            validateEndAt();
+        }
+
+        function validateEndAt() {
+            const isInvalid = Boolean(startAtInput.value && endAtInput.value && endAtInput.value <= startAtInput.value);
+            if (isInvalid) {
+                endAtInput.classList.add('is-invalid');
+                endAtInput.setCustomValidity('Thời gian kết thúc phải sau thời gian bắt đầu.');
+                if (endAtHint) endAtHint.style.display = 'none';
+            } else {
+                endAtInput.classList.remove('is-invalid');
+                endAtInput.setCustomValidity('');
+                if (endAtHint) endAtHint.style.display = '';
+            }
+        }
+
+        startAtInput.addEventListener('change', syncEndAtConstraint);
+        startAtInput.addEventListener('input', syncEndAtConstraint);
+        endAtInput.addEventListener('change', validateEndAt);
+        endAtInput.addEventListener('input', validateEndAt);
+
+        syncEndAtConstraint();
     })();
 </script>
 </body>

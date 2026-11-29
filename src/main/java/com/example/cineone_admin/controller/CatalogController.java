@@ -1,12 +1,15 @@
 package com.example.cineone_admin.controller;
 
 import com.example.cineone_admin.service.CatalogService;
+import com.example.cineone_admin.exception.CatalogFilterException;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
+import java.util.function.Supplier;
 
 @Controller
 @RequiredArgsConstructor
@@ -15,8 +18,9 @@ public class CatalogController {
 
     @GetMapping("/movies")
     public String movies(@RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "") String status,
-                         @RequestParam(required = false) Long genreId, @RequestParam(defaultValue = "0") int page, Model model) {
-        model.addAttribute("items", catalog.movies(q, status, genreId, page));
+                         @RequestParam(required = false) Long genreId, @RequestParam(defaultValue = "0") int page,
+                         Model model, HttpServletResponse response) {
+        loadFilteredItems(() -> catalog.movies(q, status, genreId, page), model, response);
         model.addAttribute("genres", catalog.genres()); model.addAttribute("genreId", genreId);
         model.addAttribute("q", q); model.addAttribute("status", status);
         return "movies/list";
@@ -45,8 +49,9 @@ public class CatalogController {
     @GetMapping("/showtimes")
     public String showtimes(@RequestParam(defaultValue = "") String cinema, @RequestParam(defaultValue = "") String movie,
                             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
-                            @RequestParam(defaultValue = "") String status, @RequestParam(defaultValue = "0") int page, Model model) {
-        model.addAttribute("items", catalog.showtimes(cinema, movie, date, status, page));
+                            @RequestParam(defaultValue = "") String status, @RequestParam(defaultValue = "0") int page,
+                            Model model, HttpServletResponse response) {
+        loadFilteredItems(() -> catalog.showtimes(cinema, movie, date, status, page), model, response);
         model.addAttribute("cinema", cinema); model.addAttribute("movie", movie);
         model.addAttribute("date", date); model.addAttribute("status", status);
         return "showtimes/list";
@@ -59,5 +64,15 @@ public class CatalogController {
         model.addAttribute("q", q); model.addAttribute("cinema", cinema); model.addAttribute("cinemaId", cinemaId);
         model.addAttribute("selectedCinema", cinemaId == null ? null : catalog.cinema(cinemaId));
         model.addAttribute("status", status); return "fnb/list";
+    }
+
+    private void loadFilteredItems(Supplier<?> query, Model model, HttpServletResponse response) {
+        try {
+            model.addAttribute("items", query.get());
+        } catch (CatalogFilterException e) {
+            response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+            model.addAttribute("filterErrorField", e.getField());
+            model.addAttribute("filterError", e.getReason());
+        }
     }
 }

@@ -3,7 +3,6 @@ package com.example.cineone_admin.service;
 import com.example.cineone_admin.dto.dashboard.DashboardSummaryDTO;
 import com.example.cineone_admin.dto.dashboard.DashboardSummaryDTO.*;
 import com.example.cineone_admin.entity.*;
-import com.example.cineone_admin.enums.BookingStatus;
 import com.example.cineone_admin.enums.PaymentStatus;
 import com.example.cineone_admin.enums.SeatStatus;
 import jakarta.persistence.EntityManager;
@@ -45,8 +44,7 @@ public class DashboardService {
         long totalUsers = getSingleCount("SELECT COUNT(u) FROM User u");
 
         BigDecimal totalRevenue = em.createQuery(
-                "SELECT COALESCE(SUM(b.totalAmount), 0) FROM Booking b WHERE b.status = :status", BigDecimal.class)
-                .setParameter("status", BookingStatus.CONFIRMED)
+                "SELECT COALESCE(SUM(b.totalAmount), 0) FROM Booking b WHERE b.status IN (CONFIRMED, COMPLETED)", BigDecimal.class)
                 .getSingleResult();
 
         if (totalRevenue == null || totalRevenue.compareTo(BigDecimal.ZERO) == 0) {
@@ -61,7 +59,7 @@ public class DashboardService {
 
         long totalTicketsSold = getSingleCount("SELECT COUNT(t) FROM Ticket t");
         if (totalTicketsSold == 0) {
-            totalTicketsSold = getSingleCount("SELECT COUNT(bs) FROM BookingSeat bs WHERE bs.booking.status = 'CONFIRMED'");
+            totalTicketsSold = getSingleCount("SELECT COUNT(bs) FROM BookingSeat bs WHERE bs.booking.status IN (CONFIRMED, COMPLETED)");
         }
 
         List<String> revenueDates = new ArrayList<>();
@@ -78,8 +76,7 @@ public class DashboardService {
 
             BigDecimal dayRev = em.createQuery(
                     "SELECT COALESCE(SUM(b.totalAmount), 0) FROM Booking b " +
-                    "WHERE b.status = :status AND b.createdAt >= :start AND b.createdAt <= :end", BigDecimal.class)
-                    .setParameter("status", BookingStatus.CONFIRMED)
+                    "WHERE b.status IN (CONFIRMED, COMPLETED) AND b.createdAt >= :start AND b.createdAt <= :end", BigDecimal.class)
                     .setParameter("start", startOfDay)
                     .setParameter("end", endOfDay)
                     .getSingleResult();
@@ -88,7 +85,7 @@ public class DashboardService {
         }
 
         long allActiveSeats = getSingleCount("SELECT COUNT(s) FROM Seat s WHERE s.status = :status", SeatStatus.ACTIVE);
-        long allBookedSeats = getSingleCount("SELECT COUNT(bs) FROM BookingSeat bs WHERE bs.booking.status = :status", BookingStatus.CONFIRMED);
+        long allBookedSeats = getSingleCount("SELECT COUNT(bs) FROM BookingSeat bs WHERE bs.booking.status IN (CONFIRMED, COMPLETED)");
 
         double overallOccupancyRate = 0.0;
         if (allActiveSeats > 0) {
@@ -101,7 +98,7 @@ public class DashboardService {
         for (Cinema c : cinemas) {
             long totalRooms = getSingleCount("SELECT COUNT(r) FROM Room r WHERE r.cinema.cinemaId = " + c.getCinemaId());
             long cinemaSeats = getSingleCount("SELECT COUNT(s) FROM Seat s WHERE s.room.cinema.cinemaId = " + c.getCinemaId() + " AND s.status = 'ACTIVE'");
-            long cinemaBooked = getSingleCount("SELECT COUNT(bs) FROM BookingSeat bs WHERE bs.seat.room.cinema.cinemaId = " + c.getCinemaId() + " AND bs.booking.status = 'CONFIRMED'");
+            long cinemaBooked = getSingleCount("SELECT COUNT(bs) FROM BookingSeat bs WHERE bs.seat.room.cinema.cinemaId = " + c.getCinemaId() + " AND bs.booking.status IN (CONFIRMED, COMPLETED)");
 
             double rate = (cinemaSeats > 0) ? Math.round(((double) cinemaBooked / cinemaSeats * 100.0) * 10.0) / 10.0 : 0.0;
             String brandName = (c.getBrand() != null) ? c.getBrand().getName() : "";
