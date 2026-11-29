@@ -19,14 +19,19 @@
             </div>
             <div>
                 <span th:class="'badge fs-6 ' + 
-                    (${booking.status.name() == 'CONFIRMED' or booking.status.name() == 'PAID'} ? 'bg-success' : 
-                    (${booking.status.name() == 'PENDING'} ? 'bg-warning text-dark' : 'bg-danger'))"
+                    (${booking.status.name() == 'CONFIRMED' or booking.status.name() == 'PAID' or booking.status.name() == 'COMPLETED' or booking.status.name() == 'BOOKED'} ? 'bg-success' :
+                    (${booking.status.name() == 'PENDING' or booking.status.name() == 'HELD'} ? 'bg-warning text-dark' : 'bg-danger'))"
                     th:text="${booking.status}">CONFIRMED</span>
             </div>
         </div>
 
         <div th:if="${successMessage}" class="alert alert-success alert-dismissible fade show" role="alert">
             <span th:text="${successMessage}"></span>
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+
+        <div th:if="${errorMessage}" class="alert alert-danger alert-dismissible fade show" role="alert">
+            <span th:text="${errorMessage}"></span>
             <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
         </div>
 
@@ -50,12 +55,19 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="text-muted small">Khách hàng</label>
-                                <div class="fw-semibold" th:text="${booking.customerName} + ' (' + ${booking.customerPhone} + ')'">Nguyễn Văn A</div>
+                                <div class="fw-semibold">
+                                    <span th:text="${booking.customerName != null and !#strings.isEmpty(booking.customerName) ? booking.customerName : 'Khách vãng lai'}">Nguyễn Văn A</span>
+                                    <span class="text-muted fw-normal"
+                                          th:text="${booking.customerPhone != null and !#strings.isEmpty(booking.customerPhone) ? ' (' + booking.customerPhone + ')' : ' (Chưa có số điện thoại)'}"></span>
+                                </div>
                             </div>
                         </div>
                     </div>
                 </div>
 
+                <div th:if="${hasSubtotalMismatch}" class="alert alert-warning" role="alert">
+                    Tổng các dòng chi tiết không khớp với khoản tạm tính đã lưu. Cần đối chiếu dữ liệu gốc của đơn.
+                </div>
                 <div class="card border-0 shadow-sm mb-4">
                     <div class="card-header bg-white py-3 fw-bold"><i class="bi bi-ticket-perforated me-1"></i> Danh sách ghế đã chọn</div>
                     <div class="card-body p-0">
@@ -74,15 +86,15 @@
                                 <tr th:each="bs : ${bookingEntity.bookingSeats}">
                                     <td class="ps-3 fw-bold" th:text="${bs.seat != null ? (bs.seat.seatRow + bs.seat.seatNumber) : 'Ghế'}">A1</td>
                                     <td><span class="badge bg-info text-dark" th:text="${bs.seatType != null ? bs.seatType : (bs.seat != null ? bs.seat.seatType : 'NORMAL')}">NORMAL</span></td>
-                                    <td class="text-end pe-3 fw-semibold" th:text="${#numbers.formatDecimal(bs.seatPrice, 0, 'POINT', 0, 'COMMA')} + ' đ'"></td>
+                                    <td class="text-end pe-3 fw-semibold" th:text="${hasUnverifiedSeatPrices ? 'Chưa xác minh' : #numbers.formatDecimal(bs.seatPrice, 0, 'POINT', 0, 'COMMA') + ' đ'}"></td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
                 </div>
 
-                <div class="card border-0 shadow-sm mb-4" th:if="${bookingEntity.bookingFnbs != null and !bookingEntity.bookingFnbs.empty}">
-                    <div class="card-header bg-white py-3 fw-bold"><i class="bi bi-cup-straw me-1"></i> Combo Bắp nước</div>
+                <div class="card border-0 shadow-sm mb-4">
+                    <div class="card-header bg-white py-3 fw-bold"><i class="bi bi-cup-straw me-1"></i> Đồ ăn &amp; Nước uống (F&amp;B)</div>
                     <div class="card-body p-0">
                         <table class="table table-hover align-middle mb-0">
                             <thead class="table-light">
@@ -94,6 +106,9 @@
                                 </tr>
                             </thead>
                             <tbody>
+                                <tr th:if="${bookingEntity.bookingFnbs == null or bookingEntity.bookingFnbs.empty}">
+                                    <td colspan="4" class="text-center py-3 text-muted" th:text="${hasSubtotalMismatch ? 'Không có dữ liệu món đi kèm để đối chiếu.' : 'Không có món đồ ăn / nước uống đi kèm.'}"></td>
+                                </tr>
                                 <tr th:each="bf : ${bookingEntity.bookingFnbs}">
                                     <td class="ps-3 fw-semibold" th:text="${bf.fnbItem != null ? bf.fnbItem.name : 'Bắp nước'}">Combo Bắp Nước</td>
                                     <td th:text="${bf.quantity}">1</td>
@@ -129,11 +144,12 @@
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3 fw-bold"><i class="bi bi-pencil-square me-1"></i> Cập nhật trạng thái</div>
                     <div class="card-body">
-                        <form th:action="@{'/bookings/' + ${booking.bookingId} + '/status'}" method="post">
+                        <p th:if="${statuses.empty}" class="text-muted mb-0">Đơn vé hiện chưa có bước chuyển trạng thái thủ công.</p>
+                        <form th:unless="${statuses.empty}" th:action="@{'/bookings/' + ${booking.bookingId} + '/status'}" method="post">
                             <input type="hidden" name="supportId" th:if="${supportId != null}" th:value="${supportId}">
                             <div class="mb-3">
-                                <label class="form-label small text-muted">Trạng thái mới</label>
-                                <select name="status" class="form-select">
+                                <label for="next-status" class="form-label small text-muted">Trạng thái mới</label>
+                                <select id="next-status" name="status" class="form-select" required>
                                     <option th:each="st : ${statuses}" th:value="${st}" th:text="${st}"
                                             th:selected="${st == booking.status}"></option>
                                 </select>
@@ -148,5 +164,6 @@
         </div>
     </div>
 </div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>

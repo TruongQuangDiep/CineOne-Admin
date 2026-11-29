@@ -1,7 +1,7 @@
 package com.example.cineone_admin.service;
 
 import com.example.cineone_admin.dto.booking.BookingResponse;
-import com.example.cineone_admin.dto.booking.UpdateBookingStatusRequest;
+import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.entity.*;
 import com.example.cineone_admin.enums.BookingStatus;
 import com.example.cineone_admin.exception.ResourceNotFoundException;
@@ -101,14 +101,18 @@ class BookingServiceTests {
     @Test
     void updateBookingStatus_UpdatesEntitySuccessfully() {
         when(bookingRepository.findById(1L)).thenReturn(Optional.of(mockBooking));
+        when(bookingRepository.changeStatus(1L, BookingStatus.CONFIRMED, BookingStatus.CANCELLED)).thenReturn(1);
 
-        UpdateBookingStatusRequest request = new UpdateBookingStatusRequest();
-        request.setStatus(BookingStatus.CANCELLED);
+        bookingService.updateBookingStatus(1L, BookingStatus.CANCELLED);
 
-        bookingService.updateBookingStatus(1L, request);
+        verify(bookingRepository).changeStatus(1L, BookingStatus.CONFIRMED, BookingStatus.CANCELLED);
+    }
 
-        assertEquals(BookingStatus.CANCELLED, mockBooking.getStatus());
-        verify(bookingRepository, times(1)).save(mockBooking);
+    @Test
+    void updateBookingStatus_RejectsDirectPaidStatus() {
+        when(bookingRepository.findById(1L)).thenReturn(Optional.of(mockBooking));
+        assertThrows(BusinessException.class, () -> bookingService.updateBookingStatus(1L, BookingStatus.PAID));
+        verify(bookingRepository, never()).changeStatus(any(), any(), any());
     }
 
     @Test

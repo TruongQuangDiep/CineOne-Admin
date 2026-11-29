@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.LockedException;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -50,11 +51,11 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/bookings/**", "/api/v1/vouchers/**", "/api/v1/tickets/**", "/api/v1/users/**", "/api/v1/payments/**", "/api/v1/memberships/**", "/api/v1/reviews/**", "/api/v1/support", "/api/v1/support/**", "/api/v1/notifications", "/api/v1/notifications/**").authenticated()
 
                 // Giao diện Web Admin và tài nguyên tĩnh
-                .requestMatchers("/login", "/css/**", "/js/**", "/images/**", "/favicon.ico", "/webjars/**").permitAll()
+                .requestMatchers("/login", "/access-denied", "/css/**", "/js/**", "/images/**", "/favicon.ico", "/webjars/**").permitAll()
                 .anyRequest().hasRole("ADMIN")
             )
             
-            // 3. Xử lý lỗi xác thực: Trả về HTTP 401 JSON cho API thay vì chuyển hướng 302 sang trang HTML
+            // 3. Xử lý lỗi xác thực & phân quyền: Trả về JSON cho API, trang HTML tiếng Việt cho Web Admin
             .exceptionHandling(ex -> ex
                 .defaultAuthenticationEntryPointFor(
                     (request, response, authException) -> {
@@ -68,6 +69,16 @@ public class SecurityConfig {
                     new LoginUrlAuthenticationEntryPoint("/login"),
                     request -> request.getRequestURI() == null || !request.getRequestURI().startsWith("/api/")
                 )
+                .accessDeniedHandler((request, response, accessDeniedException) -> {
+                    if (request.getRequestURI() != null && request.getRequestURI().startsWith("/api/")) {
+                        response.setContentType("application/json;charset=UTF-8");
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        response.getWriter().write("{\"status\":403,\"message\":\"Bạn không có quyền truy cập tài nguyên này.\",\"data\":null}");
+                    } else {
+                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                        request.getRequestDispatcher("/access-denied").forward(request, response);
+                    }
+                })
             )
             
             // 4. Gắn Filter xử lý JWT trước bộ lọc mặc định của Spring
@@ -80,7 +91,13 @@ public class SecurityConfig {
                 .usernameParameter("email")
                 .passwordParameter("password")
                 .defaultSuccessUrl("/dashboard", true)
-                .failureUrl("/login?error=true")
+                .failureHandler((request, response, exception) -> {
+                    if (exception instanceof LockedException) {
+                        response.sendRedirect("/login?locked=true");
+                    } else {
+                        response.sendRedirect("/login?error=true");
+                    }
+                })
                 .permitAll()
             )
             

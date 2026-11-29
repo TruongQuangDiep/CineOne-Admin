@@ -3,11 +3,13 @@ package com.example.cineone_admin.controller;
 import com.example.cineone_admin.entity.*;
 import com.example.cineone_admin.enums.*;
 import com.example.cineone_admin.model.RoomType;
+import com.example.cineone_admin.repository.BookingRepository;
 import com.example.cineone_admin.service.CatalogService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.*;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -35,6 +37,7 @@ class CatalogControllerIntegrationTests {
     @Autowired WebApplicationContext context;
     @Autowired EntityManager em;
     @Autowired CatalogService catalog;
+    @Autowired BookingRepository bookingRepository;
     MockMvc mvc;
     DataProvider provider, stopped;
     Cinema cinema, other;
@@ -159,6 +162,135 @@ class CatalogControllerIntegrationTests {
         mvc.perform(get("/movies/999999")).andExpect(status().isNotFound());
         mvc.perform(get("/fnb").param("cinemaId", "999999")).andExpect(status().isNotFound());
         mvc.perform(get("/cinemas/{cid}/rooms/{rid}", other.getCinemaId(), room.getRoomId())).andExpect(status().isNotFound());
+    }
+
+    @Test void keepsInvalidFiltersOnTheirListViews() throws Exception {
+        mvc.perform(get("/movies").param("status", "INVALID").param("q", "Beta"))
+                .andExpect(status().isBadRequest()).andExpect(view().name("movies/list"))
+                .andExpect(content().string(containsString("Trạng thái không hợp lệ.")))
+                .andExpect(content().string(containsString("value=\"Beta\"")));
+        mvc.perform(get("/showtimes").param("cinema", "x".repeat(256)).param("movie", "Phim"))
+                .andExpect(status().isBadRequest()).andExpect(view().name("showtimes/list"))
+                .andExpect(content().string(containsString("Từ khóa tối đa 255 ký tự.")))
+                .andExpect(content().string(containsString("value=\"Phim\"")));
+    }
+
+    @Test void mobileBookingPersistsPricedSeatsAndFoodForAdmin() throws Exception {
+        User customer = bookingCustomer();
+        seat("A", 2, SeatType.VIP, SeatStatus.ACTIVE);
+        Voucher voucher = new Voucher();
+        voucher.setCode("CINE-FNB-TEST");
+        voucher.setDiscountType("FIXED");
+        voucher.setDiscountValue(BigDecimal.valueOf(18_000));
+        voucher.setStartAt(LocalDateTime.now().minusDays(1));
+        voucher.setEndAt(LocalDateTime.now().plusDays(1));
+        voucher.setUsageLimit(1);
+        persist(voucher);
+        em.flush();
+        var seats = em.createQuery("SELECT s.seatId FROM Seat s WHERE s.room = :room AND s.status = ACTIVE", Long.class)
+                .setParameter("room", room).getResultList();
+        mvc.perform(post("/api/v1/bookings").with(user(customer.getEmail())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"showtimeId":%d,"seatIds":%s,"fnbItems":[{"fnbId":%d,"quantity":2}],
+                                 "subtotal":368000,"totalAmount":1,"discountAmount":18000,"voucherCode":"CINE-FNB-TEST"}
+                                """.formatted(showtime.getShowtimeId(), seats, food.getFnbId())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalAmount").value(350000))
+                .andExpect(jsonPath("$.data.discountAmount").value(18000));
+        em.flush();
+        em.clear();
+        Booking booking = em.createQuery("SELECT b FROM Booking b", Booking.class).getSingleResult();
+        assertEquals(1L, em.createQuery("SELECT COUNT(u) FROM VoucherUsage u WHERE u.booking = :booking", Long.class)
+                .setParameter("booking", booking).getSingleResult());
+        mvc.perform(get("/bookings/{id}", booking.getBookingId()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(allOf(containsString("75.000 đ"), containsString("95.000 đ"),
+                        containsString("Combo đôi"), containsString("198.000 đ"))));
+    }
+
+    @Test void mobileBookingRejectsFoodFromAnotherCinema() throws Exception {
+        User customer = bookingCustomer();
+        var seatId = em.createQuery("SELECT s.seatId FROM Seat s WHERE s.room = :room AND s.status = ACTIVE", Long.class)
+                .setParameter("room", room).getSingleResult();
+        FnbItem otherFood = food(other, "Món của rạp khác", "60000.00");
+        mvc.perform(post("/api/v1/bookings").with(user(customer.getEmail())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"showtimeId":%d,"seatIds":[%d],"fnbItems":[{"fnbId":%d,"quantity":1}]}
+                                """.formatted(showtime.getShowtimeId(), seatId, otherFood.getFnbId())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Có món không còn bán hoặc không thuộc rạp của suất chiếu."));
+        assertEquals(0L, em.createQuery("SELECT COUNT(b) FROM Booking b", Long.class).getSingleResult());
+    }
+
+    @Test void statusFormsPersistAllowedChangesAndCompletedBookingsStillCountAsPaid() throws Exception {
+        User customer = bookingCustomer();
+        showtime.setEndTime(LocalDateTime.now().minusMinutes(1));
+        Booking booking = new Booking();
+        booking.setUser(customer);
+        booking.setShowtime(showtime);
+        booking.setBookingCode("CNE-ADMIN-STATUS");
+        booking.setStatus(BookingStatus.CONFIRMED);
+        booking.setTotalAmount(BigDecimal.valueOf(75000));
+        persist(booking);
+        Payment payment = new Payment();
+        payment.setBooking(booking);
+        payment.setProvider("payOS");
+        payment.setOrderCode("123456");
+        payment.setAmount(booking.getTotalAmount());
+        persist(payment);
+        booking.setStatus(BookingStatus.PENDING);
+        em.flush();
+        mvc.perform(get("/payments/{id}", payment.getPaymentId()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("Đối soát thanh toán với payOS")))
+                .andExpect(content().string(not(containsString("value=\"REFUNDED\""))));
+        mvc.perform(post("/payments/{id}/status", payment.getPaymentId()).with(csrf()).param("status", "PROCESSING"))
+                .andExpect(status().is3xxRedirection()).andExpect(flash().attributeExists("successMessage"));
+        assertEquals(PaymentStatus.PROCESSING, payment.getStatus());
+        booking.setStatus(BookingStatus.CONFIRMED);
+        em.flush();
+        mvc.perform(post("/bookings/{id}/status", booking.getBookingId()).with(csrf()).param("status", "COMPLETED"))
+                .andExpect(status().is3xxRedirection()).andExpect(flash().attributeExists("successMessage"));
+        em.clear();
+        assertEquals(BookingStatus.COMPLETED, em.find(Booking.class, booking.getBookingId()).getStatus());
+        assertEquals(0, new BigDecimal("75000").compareTo(bookingRepository.calculateTotalSpendingByUserId(customer.getUserId())));
+    }
+
+    @Test void legacyBookingWithInconsistentSeatPricesShowsWarning() throws Exception {
+        Booking booking = new Booking();
+        booking.setUser(bookingCustomer());
+        booking.setShowtime(showtime);
+        booking.setBookingCode("CNE-LEGACY");
+        booking.setSubtotal(BigDecimal.valueOf(100000));
+        booking.setTotalAmount(BigDecimal.valueOf(100000));
+        persist(booking);
+        var seats = em.createQuery("SELECT s FROM Seat s WHERE s.room = :room", Seat.class)
+                .setParameter("room", room).setMaxResults(2).getResultList();
+        for (Seat seat : seats) {
+            BookingSeat line = new BookingSeat();
+            line.setBooking(booking);
+            line.setSeat(seat);
+            line.setSeatType(seat.getSeatType().name());
+            line.setSeatPrice(booking.getTotalAmount());
+            persist(line);
+        }
+        em.flush();
+        em.clear();
+        mvc.perform(get("/bookings/{id}", booking.getBookingId()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("Chưa xác minh")))
+                .andExpect(content().string(containsString("Cần đối chiếu dữ liệu gốc của đơn.")));
+    }
+
+    private User bookingCustomer() {
+        MembershipTier tier = new MembershipTier();
+        tier.setName("TEST");
+        persist(tier);
+        User customer = new User();
+        customer.setEmail("booking@example.test");
+        customer.setPasswordHash("test");
+        customer.setFullName("Khách kiểm thử");
+        customer.setMembershipTier(tier);
+        return persist(customer);
     }
 
     @Test void requiresAdminAndDoesNotExposeWriteEndpoints() throws Exception {
