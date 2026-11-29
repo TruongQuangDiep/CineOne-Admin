@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: main-layout(~{::#error-content}, ${activeMenu != null ? activeMenu : 'dashboard'}, ${errorTitle != null ? errorTitle : 'Thông báo lỗi'})}">
+<body>
+<div id="error-content">
+    <div class="container py-5">
+        <div class="card border-0 shadow-sm mx-auto" style="max-width: 600px;">
+            <div class="card-body p-5 text-center">
+                <h3 class="fw-bold mb-2" th:text="${errorTitle != null ? errorTitle : 'Đã xảy ra lỗi'}">Đã xảy ra lỗi</h3>
+                <p class="text-muted mb-4" th:text="${errorMessage}">Thông báo lỗi chi tiết.</p>
+                <div class="d-flex justify-content-center gap-2">
+                    <a th:href="${backUrl != null ? backUrl : '/dashboard'}" class="btn btn-primary">
+                        <i class="bi bi-arrow-left me-1"></i> Quay lại danh sách
+                    </a>
+                    <a th:href="@{/dashboard}" class="btn btn-outline-secondary">
+                        <i class="bi bi-house me-1"></i> Về Trang chủ
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

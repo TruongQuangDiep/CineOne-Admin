@@ -8,5 +8,9 @@ public enum BookingStatus {
     PAID,
     CANCELLED,
     EXPIRED,
-    COMPLETED
+    COMPLETED;
+
+    public boolean isConfirmed() {
+        return this == CONFIRMED || this == COMPLETED;
+    }
 }

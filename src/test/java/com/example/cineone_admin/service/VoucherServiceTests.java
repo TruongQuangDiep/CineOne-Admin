@@ -112,6 +112,20 @@ class VoucherServiceTests {
     }
 
     @Test
+    void createVoucher_ThrowsExceptionWhenEndAtBeforeStartAt() {
+        VoucherRequest request = new VoucherRequest();
+        request.setCode("CINE_TEST028");
+        request.setDiscountType("PERCENT");
+        request.setDiscountValue(BigDecimal.valueOf(20));
+        request.setStartAt(LocalDateTime.of(2026, 11, 25, 0, 0));
+        request.setEndAt(LocalDateTime.of(2026, 11, 20, 0, 0));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> voucherService.createVoucher(request));
+        assertTrue(ex.getMessage().contains("Thời gian kết thúc phải sau thời gian bắt đầu"));
+        verify(voucherRepository, never()).save(any());
+    }
+
+    @Test
     void toggleVoucherStatus_SwitchesBetweenActiveAndInactive() {
         when(voucherRepository.findById(1L)).thenReturn(Optional.of(mockVoucher));
 

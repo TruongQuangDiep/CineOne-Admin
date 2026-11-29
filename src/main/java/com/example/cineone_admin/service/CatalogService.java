@@ -1,5 +1,6 @@
 package com.example.cineone_admin.service;
 
+import com.example.cineone_admin.exception.CatalogFilterException;
 import com.example.cineone_admin.entity.*;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.TypedQuery;
@@ -220,12 +221,13 @@ public class CatalogService {
     }
     private static void validateStatus(String status, String... allowed) {
         if (status != null && !status.isBlank() && !List.of(allowed).contains(status))
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Trạng thái không hợp lệ.");
+            throw new CatalogFilterException("status", "Trạng thái không hợp lệ.");
     }
     private static String search(String field, String key, String value, Map<String, Object> params) {
         if (value == null || value.isBlank()) return "";
         String term = value.strip();
-        if (term.length() > 255) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Từ khóa tối đa 255 ký tự.");
+        if (term.length() > 255)
+            throw new CatalogFilterException(key, "Từ khóa tối đa 255 ký tự.");
         params.put(key, "%" + term.toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
         return " and lower(" + field + ") like :" + key + " escape '\\'";
     }

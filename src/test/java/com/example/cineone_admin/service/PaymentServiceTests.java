@@ -5,6 +5,7 @@ import com.example.cineone_admin.entity.Booking;
 import com.example.cineone_admin.entity.Payment;
 import com.example.cineone_admin.enums.PaymentStatus;
 import com.example.cineone_admin.exception.ResourceNotFoundException;
+import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.repository.PaymentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import com.example.cineone_admin.repository.BookingRepository;
 import com.example.cineone_admin.repository.BookingSeatRepository;
 import com.example.cineone_admin.repository.VoucherUsageRepository;
 import vn.payos.PayOS;
+import vn.payos.type.PaymentLinkData;
 import java.util.Collections;
 
 import java.math.BigDecimal;
@@ -88,13 +90,25 @@ class PaymentServiceTests {
     }
 
     @Test
-    void updatePaymentStatus_UpdatesStatusCorrectly() {
+    void updatePaymentStatus_UpdatesSupportedDbStatuses() {
+        mockPayment.setStatus(PaymentStatus.PENDING);
+        mockPayment.setPaidAt(null);
         when(paymentRepository.findById(100L)).thenReturn(Optional.of(mockPayment));
 
-        paymentService.updatePaymentStatus(100L, PaymentStatus.FAILED);
+        paymentService.updatePaymentStatus(100L, PaymentStatus.SUCCESS);
 
-        assertEquals(PaymentStatus.FAILED, mockPayment.getStatus());
-        verify(paymentRepository, times(1)).save(mockPayment);
+        assertEquals(PaymentStatus.SUCCESS, mockPayment.getStatus());
+        assertNotNull(mockPayment.getPaidAt());
+        verify(paymentRepository).save(mockPayment);
+    }
+
+    @Test
+    void updatePaymentStatus_RejectsUnsupportedStatus() {
+        mockPayment.setStatus(PaymentStatus.PENDING);
+        when(paymentRepository.findById(100L)).thenReturn(Optional.of(mockPayment));
+
+        assertThrows(BusinessException.class, () -> paymentService.updatePaymentStatus(100L, PaymentStatus.PROCESSING));
+        verify(paymentRepository, never()).save(any());
     }
 
     @Test
@@ -103,8 +117,25 @@ class PaymentServiceTests {
         booking.setBookingId(55L);
         booking.setStatus(BookingStatus.HELD);
         booking.setHoldExpiresAt(LocalDateTime.now().minusMinutes(1));
-        when(bookingRepository.findById(55L)).thenReturn(Optional.of(booking));
+        when(bookingRepository.findForPaymentUpdate(55L)).thenReturn(Optional.of(booking));
         assertThrows(IllegalStateException.class, () -> paymentService.createPaymentLink(55L));
+    }
+
+    @Test
+    void createPaymentLink_ReusesExistingLinkWhileAdminIsReconciling() throws Exception {
+        Booking booking = mockPayment.getBooking();
+        booking.setHoldExpiresAt(LocalDateTime.now().plusMinutes(5));
+        mockPayment.setStatus(PaymentStatus.PROCESSING);
+        mockPayment.setOrderCode("123456");
+        when(bookingRepository.findForPaymentUpdate(55L)).thenReturn(Optional.of(booking));
+        when(paymentRepository.findByBookingForUpdate(booking)).thenReturn(Optional.of(mockPayment));
+        PaymentLinkData info = mock(PaymentLinkData.class);
+        when(info.getStatus()).thenReturn("PENDING");
+        when(payOS.getPaymentLinkInformation(123456L)).thenReturn(info);
+
+        assertEquals(123456L, paymentService.createPaymentLink(55L).getOrderCode());
+        assertEquals(PaymentStatus.PROCESSING, mockPayment.getStatus());
+        verify(paymentRepository, never()).save(any());
     }
     @Test
     void cancelPaymentByBookingId_WhenNotExpired_MarksCancelledAndDeletesVoucher() throws Exception {
@@ -116,8 +147,8 @@ class PaymentServiceTests {
         payment.setBooking(booking);
         payment.setOrderCode("123456");
         payment.setStatus(PaymentStatus.PENDING);
-        when(bookingRepository.findById(55L)).thenReturn(Optional.of(booking));
-        when(paymentRepository.findByBooking(booking)).thenReturn(Optional.of(payment));
+        when(bookingRepository.findForPaymentUpdate(55L)).thenReturn(Optional.of(booking));
+        when(paymentRepository.findByBookingForUpdate(booking)).thenReturn(Optional.of(payment));
         when(payOS.getPaymentLinkInformation(123456L)).thenReturn(null);
         when(bookingSeatRepository.findByBooking_BookingId(55L)).thenReturn(Collections.emptyList());
         paymentService.cancelPaymentByBookingId(55L, false);
@@ -137,8 +168,8 @@ class PaymentServiceTests {
         payment.setBooking(booking);
         payment.setOrderCode("654321");
         payment.setStatus(PaymentStatus.PENDING);
-        when(bookingRepository.findById(56L)).thenReturn(Optional.of(booking));
-        when(paymentRepository.findByBooking(booking)).thenReturn(Optional.of(payment));
+        when(bookingRepository.findForPaymentUpdate(56L)).thenReturn(Optional.of(booking));
+        when(paymentRepository.findByBookingForUpdate(booking)).thenReturn(Optional.of(payment));
         when(payOS.getPaymentLinkInformation(654321L)).thenReturn(null);
         when(bookingSeatRepository.findByBooking_BookingId(56L)).thenReturn(Collections.emptyList());
         paymentService.cancelPaymentByBookingId(56L, true);
@@ -151,7 +182,7 @@ class PaymentServiceTests {
         Booking confirmed = new Booking();
         confirmed.setBookingId(77L);
         confirmed.setStatus(BookingStatus.CONFIRMED);
-        when(bookingRepository.findById(77L)).thenReturn(Optional.of(confirmed));
+        when(bookingRepository.findForPaymentUpdate(77L)).thenReturn(Optional.of(confirmed));
         paymentService.processExpiredBooking(77L);
         verifyNoInteractions(payOS, voucherUsageRepository, ticketService);
     }
