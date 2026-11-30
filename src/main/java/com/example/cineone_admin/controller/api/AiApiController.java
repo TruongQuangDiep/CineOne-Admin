@@ -3,10 +3,14 @@ package com.example.cineone_admin.controller.api;
 import com.example.cineone_admin.dto.ai.FaqAnswerResponse;
 import com.example.cineone_admin.dto.ai.FaqQuestionRequest;
 import com.example.cineone_admin.dto.ai.ReviewSummaryResponse;
+import com.example.cineone_admin.dto.ai.SearchCriteria;
+import com.example.cineone_admin.dto.ai.SearchCriteriaRequest;
+import com.example.cineone_admin.dto.ai.SearchCriteriaResponse;
 import com.example.cineone_admin.dto.common.ApiResponse;
 import com.example.cineone_admin.exception.AiExtractionException;
 import com.example.cineone_admin.service.FaqRagService;
 import com.example.cineone_admin.service.ReviewSummarizerService;
+import com.example.cineone_admin.service.SearchCriteriaExtractor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -21,6 +25,18 @@ public class AiApiController {
 
     private final FaqRagService faqRagService;
     private final ReviewSummarizerService reviewSummarizerService;
+    private final SearchCriteriaExtractor searchCriteriaExtractor;
+
+    @PostMapping("/api/v1/ai/search-criteria")
+    public ResponseEntity<ApiResponse<SearchCriteriaResponse>> extractSearchCriteria(
+            @RequestBody(required = false) SearchCriteriaRequest request) {
+        if (request == null) {
+            throw new AiExtractionException(AiExtractionException.Kind.INVALID_INPUT);
+        }
+        SearchCriteria criteria = searchCriteriaExtractor.extract(request.getQuery());
+        SearchCriteriaResponse response = SearchCriteriaResponse.from(criteria);
+        return ResponseEntity.ok(ApiResponse.success(response, "Bóc tách tiêu chí tìm kiếm thành công."));
+    }
 
     @PostMapping("/api/v1/ai/faq")
     public ResponseEntity<ApiResponse<FaqAnswerResponse>> answerFaq(

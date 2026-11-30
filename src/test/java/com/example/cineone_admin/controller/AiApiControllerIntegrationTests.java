@@ -262,4 +262,97 @@ class AiApiControllerIntegrationTests {
                 .andExpect(status().isGatewayTimeout())
                 .andExpect(jsonPath("$.status").value(504));
     }
+
+    // === SEARCH CRITERIA EXTRACTION ENDPOINT TESTS ===
+
+    @Test
+    void anonymousUserCanExtractSearchCriteriaForMobileContract() throws Exception {
+        fakeAiConfig.delegate.set((system, user, schema) -> """
+                {
+                  "movie_title": null,
+                  "genre": "kinh dị",
+                  "date": "2026-10-29",
+                  "time_range": {
+                    "expression": "khoảng 20 giờ",
+                    "start": null,
+                    "end": null
+                  },
+                  "location": {
+                    "type": "NEARBY",
+                    "text": null
+                  }
+                }
+                """);
+
+        mvc.perform(post("/api/v1/ai/search-criteria")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "query": "phim kinh dị ngày mai khoảng 20 giờ gần tôi"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(200))
+                .andExpect(jsonPath("$.data.movieTitle").value(nullValue()))
+                .andExpect(jsonPath("$.data.genre").value("kinh dị"))
+                .andExpect(jsonPath("$.data.date").value("2026-10-29"))
+                .andExpect(jsonPath("$.data.timeRange.from").value("19:30"))
+                .andExpect(jsonPath("$.data.timeRange.to").value("20:30"))
+                .andExpect(jsonPath("$.data.location.mode").value("NEARBY"))
+                .andExpect(jsonPath("$.data.location.value").value(nullValue()))
+                .andExpect(jsonPath("$.data.cinema").value(nullValue()))
+                .andExpect(jsonPath("$.data.brand").value(nullValue()))
+                .andExpect(jsonPath("$.data.requiresClarification").value(false));
+    }
+
+    @Test
+    void searchCriteriaMapsBrandAndClarificationFlag() throws Exception {
+        fakeAiConfig.delegate.set((system, user, schema) -> """
+                {
+                  "movie_title": "Thám Tử Kiên",
+                  "genre": null,
+                  "date": "2026-10-29",
+                  "time_range": {
+                    "expression": "khoảng 8 giờ",
+                    "start": null,
+                    "end": null
+                  },
+                  "location": {
+                    "type": "BRAND",
+                    "text": "CGV"
+                  }
+                }
+                """);
+
+        mvc.perform(post("/api/v1/ai/search-criteria")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "query": "Thám Tử Kiên khoảng 8 giờ ở CGV"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.movieTitle").value("Thám Tử Kiên"))
+                .andExpect(jsonPath("$.data.brand").value("CGV"))
+                .andExpect(jsonPath("$.data.cinema").value(nullValue()))
+                .andExpect(jsonPath("$.data.location.mode").value("BRAND"))
+                .andExpect(jsonPath("$.data.location.value").value("CGV"))
+                .andExpect(jsonPath("$.data.requiresClarification").value(true))
+                .andExpect(jsonPath("$.data.clarificationQuestion", not(emptyOrNullString())));
+    }
+
+    @Test
+    void searchCriteriaEndpointRejectsBlankOrPrivateInputWithBadRequest() throws Exception {
+        mvc.perform(post("/api/v1/ai/search-criteria")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"query\":\"   \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+
+        mvc.perform(post("/api/v1/ai/search-criteria")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"query\":\"tìm phim cho 0988777666 tối nay\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+    }
 }

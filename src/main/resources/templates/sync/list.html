@@ -34,7 +34,7 @@
                     <option th:each="p : ${providers}" th:value="${p.id}" th:text="${p.name}" th:selected="${p.id == providerId}"></option>
                 </select>
             </div>
-            <div class="col-md-2"><label for="filter-status" class="form-label">Trạng thái</label>
+            <div class="col-md"><label for="filter-status" class="form-label">Trạng thái</label>
                 <select id="filter-status" name="status" class="form-select">
                     <option value="">Tất cả</option>
                     <option value="SUCCESS" th:selected="${status == 'SUCCESS'}">Thành công</option>
@@ -42,12 +42,12 @@
                     <option value="PROCESSING" th:selected="${status == 'PROCESSING'}">Đang xử lý</option>
                 </select>
             </div>
-            <div class="col-md-2"><label for="from-date" class="form-label">Từ ngày</label>
+            <div class="col-md"><label for="from-date" class="form-label">Từ ngày</label>
                 <input id="from-date" type="date" name="fromDate" class="form-control" th:value="${fromDate}" max="9998-12-31"></div>
-            <div class="col-md-2"><label for="to-date" class="form-label">Đến ngày</label>
+            <div class="col-md"><label for="to-date" class="form-label">Đến ngày</label>
                 <input id="to-date" type="date" name="toDate" class="form-control" th:value="${toDate}" max="9998-12-31"></div>
-            <div class="col-md-3 d-flex gap-2"><button class="btn btn-primary" type="submit"><i class="bi bi-search me-1"></i>Lọc</button>
-                <a class="btn btn-outline-secondary" th:href="@{/sync-logs}">Đặt lại</a></div>
+            <div class="col-md-auto d-flex gap-2 justify-content-end"><button class="btn btn-primary text-nowrap" type="submit"><i class="bi bi-search me-1"></i>Lọc</button>
+                <a class="btn btn-outline-secondary text-nowrap" th:href="@{/sync-logs}">Đặt lại</a></div>
         </form>
     </div>
     <div class="card border-0 shadow-sm">
