@@ -58,7 +58,7 @@
                         <option value="RESOLVED" th:selected="${status == 'RESOLVED'}">Đã giải quyết</option>
                         <option value="CLOSED" th:selected="${status == 'CLOSED' or status == 'REJECTED'}">Đã đóng</option>
                     </select>
-                    <button class="btn btn-outline-secondary" type="submit" title="Tìm kiếm"><i class="bi bi-search"></i></button>
+                    <button class="btn btn-primary" type="submit" title="Tìm kiếm"><i class="bi bi-search"></i></button>
                 </div>
             </div>
         </form>
@@ -93,7 +93,7 @@
                     <td th:text="${item.status == 'PENDING' ? 'Chờ xử lý' : (item.status == 'PROCESSING' or item.status == 'IN_PROGRESS' ? 'Đang xử lý' : (item.status == 'RESOLVED' ? 'Đã giải quyết' : 'Đã đóng'))}"></td>
                     <td class="text-center">
                         <div class="dropdown">
-                            <button class="btn btn-sm btn-light border-0" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                            <button class="btn btn-sm btn-light border" type="button" data-bs-toggle="dropdown" aria-expanded="false">
                                 <i class="bi bi-three-dots-vertical"></i>
                             </button>
                             <ul class="dropdown-menu dropdown-menu-end table-action-menu shadow-sm">

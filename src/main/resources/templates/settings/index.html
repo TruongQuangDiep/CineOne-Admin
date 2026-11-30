@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: main-layout(~{::#settings-content}, 'settings', 'Cài đặt hệ thống')}">
+<body>
+<div id="settings-content">
+    <style>
+        .sync-status-box {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 12px 16px;
+        }
+    </style>
+
+    <!-- TIÊU ĐỀ TRANG -->
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+        <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-gear-fill text-primary fs-3"></i>
+            <div>
+                <h3 class="m-0 fw-bold">CÀI ĐẶT HỆ THỐNG</h3>
+                <p class="text-muted small mb-0">Quản lý thông tin ứng dụng, cấu hình đồng bộ dữ liệu và tài khoản quản trị viên</p>
+            </div>
+        </div>
+        <a th:href="@{/sync-logs}" class="btn btn-outline-primary btn-sm">
+            <i class="bi bi-clock-history me-1"></i> Xem lịch sử đồng bộ
+        </a>
+    </div>
+
+    <!-- THÔNG BÁO KẾT QUẢ PHIÊN ĐỒNG BỘ (CHỈ HIỂN THỊ KHI BẬT notifyOnSync) -->
+    <div th:if="${syncNotification != null}" id="sync-result-notification"
+         th:class="'alert shadow-sm d-flex flex-wrap justify-content-between align-items-center gap-2 ' + (${syncNotification.status == 'SUCCESS'} ? 'alert-info' : (${syncNotification.status == 'PARTIAL'} ? 'alert-warning' : 'alert-danger'))"
+         role="alert">
+        <div class="d-flex align-items-start gap-2">
+            <i th:class="'fs-5 mt-1 bi ' + (${syncNotification.status == 'SUCCESS'} ? 'bi-bell-fill text-primary' : 'bi-exclamation-octagon-fill')"></i>
+            <div>
+                <div class="fw-bold" th:text="${syncNotification.title}">Đồng bộ dữ liệu hoàn tất</div>
+                <div class="small" th:text="${syncNotification.summary}">Tóm tắt kết quả đồng bộ.</div>
+                <div class="text-muted" style="font-size: 0.75rem;"
+                     th:if="${syncNotification.completedAt != null}"
+                     th:text="'Hoàn tất lúc: ' + ${#temporals.format(syncNotification.completedAt, 'dd/MM/yyyy, HH:mm:ss')}">
+                </div>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <a th:href="@{/sync-logs}" class="btn btn-sm btn-outline-dark">Xem chi tiết</a>
+            <form th:action="@{/settings/notifications/dismiss}" method="post" class="m-0">
+                <input type="hidden" name="notificationId" th:value="${syncNotification.id}">
+                <button type="submit" class="btn btn-sm btn-light border" title="Ẩn thông báo này">
+                    <i class="bi bi-x-lg"></i>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- THÔNG BÁO KẾT QUẢ THAO TÁC -->
+    <div th:if="${successMessage}" class="alert alert-success alert-dismissible fade show shadow-sm" role="alert">
+        <i class="bi bi-check-circle-fill me-2"></i>
+        <span th:text="${successMessage}">Thao tác thành công</span>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+    </div>
+    <div th:if="${errorMessage}" class="alert alert-danger alert-dismissible fade show shadow-sm" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i>
+        <span th:text="${errorMessage}">Đã xảy ra lỗi</span>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+    </div>
+
+    <div class="row g-4">
+        <!-- CỘT TRÁI: THÔNG TIN ỨNG DỤNG + ĐỒNG BỘ & THÔNG BÁO -->
+        <div class="col-lg-7">
+            <form th:action="@{/settings/save}" method="post" th:object="${settings}">
+                <!-- CARD 1: THÔNG TIN ỨNG DỤNG -->
+                <div class="card border-0 shadow-sm mb-4">
+                    <div class="card-header bg-white border-bottom py-3">
+                        <h6 class="m-0 fw-bold text-uppercase d-flex align-items-center gap-2">
+                            <i class="bi bi-app-indicator text-primary"></i>
+                            Thông tin ứng dụng
+                        </h6>
+                    </div>
+                    <div class="card-body p-4">
+                        <div class="mb-0">
+                            <label for="contactEmail" class="form-label fw-semibold">Email liên hệ</label>
+                            <input type="email" id="contactEmail" class="form-control" th:field="*{contactEmail}"
+                                   required placeholder="hotro@cineone.com">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- CARD 2: ĐỒNG BỘ & THÔNG BÁO -->
+                <div class="card border-0 shadow-sm mb-4">
+                    <div class="card-header bg-white border-bottom py-3">
+                        <h6 class="m-0 fw-bold text-uppercase d-flex align-items-center gap-2">
+                            <i class="bi bi-arrow-repeat text-primary"></i>
+                            Đồng bộ &amp; Thông báo
+                        </h6>
+                    </div>
+                    <div class="card-body p-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <div>
+                                <label class="form-label fw-semibold mb-0" for="autoSyncEnabled">Tự động đồng bộ</label>
+                                <div class="text-muted small">Tự động chạy đồng bộ dữ liệu từ các nhà cung cấp đang hoạt động</div>
+                            </div>
+                            <div class="form-check form-switch m-0">
+                                <input class="form-check-input fs-4" type="checkbox" role="switch"
+                                       id="autoSyncEnabled" th:field="*{autoSyncEnabled}">
+                            </div>
+                        </div>
+
+                        <div class="row align-items-center mb-3">
+                            <div class="col-sm-5">
+                                <label class="form-label fw-semibold mb-sm-0" for="syncIntervalMinutes">Chu kỳ đồng bộ</label>
+                            </div>
+                            <div class="col-sm-7">
+                                <select id="syncIntervalMinutes" class="form-select" th:field="*{syncIntervalMinutes}">
+                                    <option value="1440">Hằng ngày lúc 02:00 (Mặc định)</option>
+                                    <option value="15">Mỗi 15 phút</option>
+                                    <option value="30">Mỗi 30 phút</option>
+                                    <option value="60">Mỗi 1 giờ</option>
+                                    <option value="120">Mỗi 2 giờ</option>
+                                    <option value="360">Mỗi 6 giờ</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center mb-4">
+                            <div>
+                                <label class="form-label fw-semibold mb-0" for="notifyOnSync">Thông báo khi có đồng bộ</label>
+                                <div class="text-muted small">Hiển thị thông báo kết quả sau mỗi phiên đồng bộ dữ liệu</div>
+                            </div>
+                            <div class="form-check form-switch m-0">
+                                <input class="form-check-input fs-4" type="checkbox" role="switch"
+                                       id="notifyOnSync" th:field="*{notifyOnSync}">
+                            </div>
+                        </div>
+
+                        <!-- TRẠNG THÁI ĐỒNG BỘ GẦN NHẤT -->
+                        <div class="sync-status-box">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="text-muted small">Lần đồng bộ gần nhất:</span>
+                                <span class="fw-semibold small"
+                                      th:text="${latestSyncLog != null && latestSyncLog.createdAt != null ? #temporals.format(latestSyncLog.createdAt, 'dd/MM/yyyy, HH:mm') : 'Chưa có dữ liệu đồng bộ'}">
+                                    Chưa có dữ liệu đồng bộ
+                                </span>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center">
+                                <span class="text-muted small">Kết quả:</span>
+                                <span th:if="${latestSyncLog == null}" class="badge bg-secondary-subtle text-secondary">Chưa có</span>
+                                <span th:if="${latestSyncLog != null && latestSyncLog.status == 'SUCCESS'}"
+                                      class="badge bg-success-subtle text-success">
+                                    <i class="bi bi-check-circle me-1"></i>Thành công
+                                </span>
+                                <span th:if="${latestSyncLog != null && latestSyncLog.status == 'FAILED'}"
+                                      class="badge bg-danger-subtle text-danger">
+                                    <i class="bi bi-x-circle me-1"></i>Thất bại
+                                </span>
+                                <span th:if="${latestSyncLog != null && latestSyncLog.status == 'PROCESSING'}"
+                                      class="badge bg-warning-subtle text-warning">
+                                    <i class="bi bi-hourglass-split me-1"></i>Đang xử lý
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- NÚT LƯU THAY ĐỔI -->
+                <div class="d-flex justify-content-end">
+                    <button type="submit" class="btn btn-primary px-4 fw-semibold">
+                        <i class="bi bi-save me-1"></i> Lưu thay đổi
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- CỘT PHẢI: TÀI KHOẢN ADMIN -->
+        <div class="col-lg-5">
+            <div class="card border-0 shadow-sm">
+                <div class="card-header bg-white border-bottom py-3">
+                    <h6 class="m-0 fw-bold text-uppercase d-flex align-items-center gap-2">
+                        <i class="bi bi-person-badge text-primary"></i>
+                        Tài khoản Admin
+                    </h6>
+                </div>
+                <div class="card-body p-4">
+                    <form th:action="@{/settings/profile}" method="post" class="mb-4">
+                        <div class="mb-3">
+                            <label for="adminFullName" class="form-label fw-semibold">Họ tên</label>
+                            <input type="text" id="adminFullName" name="fullName" class="form-control"
+                                   th:value="${adminUser != null ? adminUser.fullName : 'Quản trị viên CineOne'}"
+                                   maxlength="150" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="adminEmail" class="form-label fw-semibold">Email</label>
+                            <input type="email" id="adminEmail" class="form-control bg-light"
+                                   th:value="${adminUser != null ? adminUser.email : adminEmail}" readonly>
+                        </div>
+
+                        <div class="d-grid">
+                            <button type="submit" class="btn btn-outline-primary fw-semibold">
+                                <i class="bi bi-person-check me-1"></i> Cập nhật họ tên
+                            </button>
+                        </div>
+                    </form>
+
+                    <hr class="my-4">
+
+                    <div class="d-grid gap-3">
+                        <button type="button" class="btn btn-light border fw-semibold py-2"
+                                data-bs-toggle="modal" data-bs-target="#changePasswordModal">
+                            <i class="bi bi-key me-2"></i> Đổi mật khẩu
+                        </button>
+
+                        <form th:action="@{/logout}" method="post" class="d-grid m-0">
+                            <button type="submit" class="btn btn-outline-danger fw-semibold py-2">
+                                <i class="bi bi-box-arrow-right me-2"></i> Đăng xuất
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: ĐỔI MẬT KHẨU -->
+    <div class="modal fade" id="changePasswordModal" tabindex="-1" aria-labelledby="changePasswordModalLabel"
+         th:attr="data-open-on-load=${passwordErrorMessage != null}" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow">
+                <form id="changePasswordForm" th:action="@{/settings/password}" method="post" novalidate>
+                    <div class="modal-header">
+                        <h5 class="modal-title fw-bold" id="changePasswordModalLabel">
+                            <i class="bi bi-shield-lock text-primary me-2"></i>Đổi mật khẩu Admin
+                        </h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div id="password-error-alert"
+                             th:class="${passwordErrorMessage != null} ? 'alert alert-danger py-2 small' : 'alert alert-danger py-2 small d-none'"
+                             role="alert"
+                             th:text="${passwordErrorMessage}">
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="currentPassword" class="form-label fw-semibold">Mật khẩu hiện tại</label>
+                            <input type="password" id="currentPassword" name="currentPassword" class="form-control" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="newPassword" class="form-label fw-semibold">Mật khẩu mới</label>
+                            <input type="password" id="newPassword" name="newPassword" class="form-control"
+                                   minlength="6" required>
+                            <div class="form-text">Tối thiểu 6 ký tự và không vượt quá 72 byte UTF-8 (ký tự tiếng Việt có dấu chiếm nhiều hơn 1 byte).</div>
+                        </div>
+                        <div class="mb-0">
+                            <label for="confirmPassword" class="form-label fw-semibold">Xác nhận mật khẩu mới</label>
+                            <input type="password" id="confirmPassword" name="confirmPassword" class="form-control"
+                                   minlength="6" required>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Hủy</button>
+                        <button type="submit" class="btn btn-primary fw-semibold">
+                            <i class="bi bi-check-lg me-1"></i> Xác nhận đổi
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const modalEl = document.getElementById('changePasswordModal');
+            const form = document.getElementById('changePasswordForm');
+            const errorBox = document.getElementById('password-error-alert');
+            const currentInput = document.getElementById('currentPassword');
+            const newInput = document.getElementById('newPassword');
+            const confirmInput = document.getElementById('confirmPassword');
+            const encoder = new TextEncoder();
+
+            function showPasswordError(msg) {
+                errorBox.textContent = msg;
+                errorBox.classList.remove('d-none');
+            }
+
+            function clearPasswordError() {
+                errorBox.textContent = '';
+                errorBox.classList.add('d-none');
+            }
+
+            if (modalEl && modalEl.dataset.openOnLoad === 'true' && window.bootstrap) {
+                new bootstrap.Modal(modalEl).show();
+            }
+
+            if (form) {
+                newInput.addEventListener('input', function () {
+                    const byteLen = encoder.encode(newInput.value).length;
+                    if (byteLen > 72) {
+                        showPasswordError('Mật khẩu mới không được vượt quá 72 byte UTF-8 (hiện tại ' + byteLen + ' byte; ký tự tiếng Việt có dấu chiếm nhiều hơn 1 byte).');
+                    } else if (!errorBox.classList.contains('d-none')) {
+                        clearPasswordError();
+                    }
+                });
+
+                form.addEventListener('submit', function (event) {
+                    const currentVal = currentInput.value || '';
+                    const newVal = newInput.value || '';
+                    const confirmVal = confirmInput.value || '';
+                    const newByteLen = encoder.encode(newVal).length;
+
+                    if (!currentVal) {
+                        event.preventDefault();
+                        showPasswordError('Vui lòng nhập mật khẩu hiện tại.');
+                        return;
+                    }
+                    if (newVal.length < 6) {
+                        event.preventDefault();
+                        showPasswordError('Mật khẩu mới phải có ít nhất 6 ký tự.');
+                        return;
+                    }
+                    if (newByteLen > 72) {
+                        event.preventDefault();
+                        showPasswordError('Mật khẩu mới không được vượt quá 72 byte UTF-8 (hiện tại ' + newByteLen + ' byte; ký tự tiếng Việt có dấu chiếm nhiều hơn 1 byte).');
+                        return;
+                    }
+                    if (newVal !== confirmVal) {
+                        event.preventDefault();
+                        showPasswordError('Xác nhận mật khẩu mới không khớp.');
+                    }
+                });
+            }
+        });
+    </script>
+</div>
+</body>
+</html>
