@@ -4,12 +4,35 @@
 <body>
 <header th:fragment="header" class="top-header">
     <div class="header-left">
-        <h5 class="m-0 fw-bold text-secondary">Hệ Thống Quản Trị CineOne</h5>
+        <h5 class="m-0 fw-bold">Hệ Thống Quản Trị CineOne</h5>
     </div>
     
     <div class="header-user">
-        <div class="position-relative me-3">
-            <i class="bi bi-bell fs-5 text-secondary"></i>
+        <div class="dropdown me-3">
+            <button class="btn btn-link text-secondary p-0 position-relative text-decoration-none"
+                    type="button" data-bs-toggle="dropdown" aria-expanded="false"
+                    aria-label="Thông báo đồng bộ">
+                <i class="bi bi-bell fs-5"></i>
+                <span th:if="${adminSyncNotification != null}"
+                      class="position-absolute top-0 start-100 translate-middle p-1 bg-danger border border-light rounded-circle">
+                    <span class="visually-hidden">Có thông báo đồng bộ mới</span>
+                </span>
+            </button>
+            <div class="dropdown-menu dropdown-menu-end shadow-sm p-3" style="min-width: 300px;">
+                <div th:if="${adminSyncNotification == null}" class="text-muted small text-center py-2">
+                    Không có thông báo đồng bộ mới.
+                </div>
+                <div th:if="${adminSyncNotification != null}">
+                    <div class="fw-bold small mb-1" th:text="${adminSyncNotification.title}">Thông báo đồng bộ</div>
+                    <div class="text-muted small mb-2" th:text="${adminSyncNotification.summary}"></div>
+                    <div class="d-flex justify-content-between align-items-center">
+                        <small class="text-muted"
+                               th:if="${adminSyncNotification.completedAt != null}"
+                               th:text="${#temporals.format(adminSyncNotification.completedAt, 'dd/MM/yyyy HH:mm')}"></small>
+                        <a th:href="@{/sync-logs}" class="small text-decoration-none fw-semibold">Xem lịch sử</a>
+                    </div>
+                </div>
+            </div>
         </div>
         
         <div class="user-badge dropdown">
