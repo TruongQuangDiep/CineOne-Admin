@@ -1,9 +1,11 @@
 package com.example.cineone_admin.sync;
 
 import com.example.cineone_admin.entity.*;
+import com.example.cineone_admin.service.SystemSettingsService;
 import jakarta.persistence.EntityManager;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import tools.jackson.databind.json.JsonMapper;
@@ -12,6 +14,10 @@ import tools.jackson.databind.json.JsonMapper;
 public class SyncLogService {
     private final EntityManager em;
     private final JsonMapper json = JsonMapper.builder().build();
+
+    @Autowired(required = false)
+    private SystemSettingsService systemSettingsService;
+
     public SyncLogService(EntityManager em) { this.em = em; }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -37,6 +43,11 @@ public class SyncLogService {
         if (log != null && "PROCESSING".equals(log.getStatus())) {
             log.setStatus("FAILED");
             log.setMessage("{\"errors\":[{\"reason\":\"Lượt đồng bộ bị gián đoạn. Hãy kiểm tra dữ liệu và nhật ký máy chủ trước khi chạy lại.\"}]}");
+            if (systemSettingsService != null) {
+                String code = log.getProvider() != null ? log.getProvider().getCode() : null;
+                systemSettingsService.recordSyncFailure(code,
+                        "Lượt đồng bộ bị gián đoạn. Hãy kiểm tra dữ liệu và nhật ký máy chủ trước khi chạy lại.");
+            }
         }
     }
 
@@ -47,6 +58,9 @@ public class SyncLogService {
         log.setStatus(result.status());
         log.setMessage(message(result));
         em.flush();
+        if (systemSettingsService != null) {
+            systemSettingsService.recordSyncResult(result);
+        }
     }
 
     // MySQL TEXT is limited to 65,535 bytes, not characters. Never cut a JSON string.

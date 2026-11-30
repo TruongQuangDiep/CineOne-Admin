@@ -9,10 +9,12 @@
     </div>
 
     <div class="card border shadow-sm p-4 mx-auto" style="max-width: 800px;">
-        <div class="mb-4">
-            <a th:href="@{/knowledgebase}" class="text-decoration-none text-dark d-inline-flex align-items-center gap-2 fs-5 fw-bold">
-                <i class="bi bi-arrow-left"></i>
-                <span th:text="${readOnly != null and readOnly ? 'CHI TIẾT NỘI DUNG TRỢ GIÚP &amp; CHÍNH SÁCH' : (isEdit ? 'CHỈNH SỬA NỘI DUNG TRỢ GIÚP &amp; CHÍNH SÁCH' : 'THÊM NỘI DUNG TRỢ GIÚP &amp; CHÍNH SÁCH')}"></span>
+        <div class="d-flex align-items-center justify-content-between mb-4 flex-wrap gap-2">
+            <h3 class="m-0 fw-bold"
+                th:text="${readOnly != null and readOnly ? 'CHI TIẾT NỘI DUNG TRỢ GIÚP &amp; CHÍNH SÁCH' : (isEdit ? 'CHỈNH SỬA NỘI DUNG TRỢ GIÚP &amp; CHÍNH SÁCH' : 'THÊM NỘI DUNG TRỢ GIÚP &amp; CHÍNH SÁCH')}">
+            </h3>
+            <a th:href="@{/knowledgebase}" class="btn btn-sm btn-outline-secondary">
+                <i class="bi bi-arrow-left me-1"></i>Quay lại
             </a>
         </div>
 
@@ -57,11 +59,11 @@
             </div>
 
             <div class="d-flex justify-content-center gap-3">
-                <a class="btn btn-outline-dark px-5" th:href="@{/knowledgebase}">Hủy</a>
-                <button th:if="${readOnly == null or !readOnly}" type="submit" class="btn btn-outline-dark px-5">
+                <a class="btn btn-outline-secondary px-4" th:href="@{/knowledgebase}">Hủy</a>
+                <button th:if="${readOnly == null or !readOnly}" type="submit" class="btn btn-primary px-4">
                     Lưu nội dung
                 </button>
-                <a th:if="${readOnly != null and readOnly}" class="btn btn-outline-dark px-5"
+                <a th:if="${readOnly != null and readOnly}" class="btn btn-primary px-4"
                    th:href="@{/knowledgebase/{id}/edit(id=${id})}">
                     Chỉnh sửa
                 </a>
