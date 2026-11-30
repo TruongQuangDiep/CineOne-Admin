@@ -221,7 +221,7 @@ class CatalogControllerIntegrationTests {
         assertEquals(0L, em.createQuery("SELECT COUNT(b) FROM Booking b", Long.class).getSingleResult());
     }
 
-    @Test void statusFormsPersistAllowedChangesAndCompletedBookingsStillCountAsPaid() throws Exception {
+    @Test void statusFormsPersistAllowedChangesAndConfirmedBookingsCountAsPaid() throws Exception {
         User customer = bookingCustomer();
         showtime.setEndTime(LocalDateTime.now().minusMinutes(1));
         Booking booking = new Booking();
@@ -241,18 +241,34 @@ class CatalogControllerIntegrationTests {
         em.flush();
         mvc.perform(get("/payments/{id}", payment.getPaymentId()))
                 .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Đối soát thanh toán với payOS")))
+                .andExpect(content().string(containsString("Chi tiết Giao dịch payOS:")))
+                .andExpect(content().string(containsString("Xử lý đối soát thủ công")))
                 .andExpect(content().string(not(containsString("value=\"REFUNDED\""))));
-        mvc.perform(post("/payments/{id}/status", payment.getPaymentId()).with(csrf()).param("status", "PROCESSING"))
+        mvc.perform(post("/payments/{id}/status", payment.getPaymentId()).with(csrf()).param("status", "SUCCESS"))
                 .andExpect(status().is3xxRedirection()).andExpect(flash().attributeExists("successMessage"));
-        assertEquals(PaymentStatus.PROCESSING, payment.getStatus());
-        booking.setStatus(BookingStatus.CONFIRMED);
+        assertEquals(PaymentStatus.SUCCESS, payment.getStatus());
+        booking.setStatus(BookingStatus.HELD);
         em.flush();
-        mvc.perform(post("/bookings/{id}/status", booking.getBookingId()).with(csrf()).param("status", "COMPLETED"))
+        mvc.perform(post("/bookings/{id}/status", booking.getBookingId()).with(csrf()).param("status", "CONFIRMED"))
                 .andExpect(status().is3xxRedirection()).andExpect(flash().attributeExists("successMessage"));
         em.clear();
-        assertEquals(BookingStatus.COMPLETED, em.find(Booking.class, booking.getBookingId()).getStatus());
+        assertEquals(BookingStatus.CONFIRMED, em.find(Booking.class, booking.getBookingId()).getStatus());
         assertEquals(0, new BigDecimal("75000").compareTo(bookingRepository.calculateTotalSpendingByUserId(customer.getUserId())));
+    }
+
+    @Test void completedBookingsStillCountTowardCustomerTotalSpending() {
+        User customer = bookingCustomer();
+        Booking completedBooking = new Booking();
+        completedBooking.setUser(customer);
+        completedBooking.setShowtime(showtime);
+        completedBooking.setBookingCode("CNE-COMPLETED-SPEND");
+        completedBooking.setStatus(BookingStatus.COMPLETED);
+        completedBooking.setTotalAmount(BigDecimal.valueOf(75000));
+        persist(completedBooking);
+        em.clear();
+
+        assertEquals(0, new BigDecimal("75000").compareTo(
+                bookingRepository.calculateTotalSpendingByUserId(customer.getUserId())));
     }
 
     @Test void legacyBookingWithInconsistentSeatPricesShowsWarning() throws Exception {

@@ -38,3 +38,4 @@ cay.txt
 Thumbs.db
 src/main/resources/firebase-service-account.json
 .env
+/data/system-settings.json
