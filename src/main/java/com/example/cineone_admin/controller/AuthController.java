@@ -1,6 +1,7 @@
 package com.example.cineone_admin.controller;
 
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,8 +16,13 @@ public class AuthController {
             @RequestParam(value = "error", required = false) String error,
             @RequestParam(value = "locked", required = false) String locked,
             @RequestParam(value = "logout", required = false) String logout,
+            CsrfToken csrfToken,
             Model model) {
 
+        if (csrfToken != null) {
+            // Khởi tạo trước token/session trước khi Thymeleaf flush buffer HTML
+            csrfToken.getToken();
+        }
         if (locked != null) {
             model.addAttribute("errorMessage", "Tài khoản đã bị khóa và không thể đăng nhập hệ thống.");
         } else if (error != null) {
