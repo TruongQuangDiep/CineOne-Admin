@@ -96,20 +96,6 @@
                                             Hủy chiến dịch
                                         </button>
                                     </li>
-                                    <li><hr class="dropdown-divider"></li>
-                                    <li>
-                                        <button type="button"
-                                                class="dropdown-item text-danger"
-                                                data-bs-toggle="modal"
-                                                data-bs-target="#campaign-confirm-modal"
-                                                th:attr="data-action=@{/notifications/{id}/delete(id=${item.campaignId})},
-                                                         data-title='Xác nhận xóa chiến dịch',
-                                                         data-message=${'Bạn có chắc chắn muốn xóa chiến dịch thông báo &quot;' + item.title + '&quot; không?'},
-                                                         data-btn-text='Xóa chiến dịch',
-                                                         data-btn-class='btn-danger'">
-                                            Xóa
-                                        </button>
-                                    </li>
                                 </ul>
                             </div>
                         </td>
@@ -162,7 +148,7 @@
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-outline-secondary px-4" data-bs-dismiss="modal">Hủy</button>
-                            <button type="submit" id="campaign-confirm-submit" class="btn btn-danger px-4">Xác nhận</button>
+                            <button type="submit" id="campaign-confirm-submit" class="btn btn-primary px-4">Xác nhận</button>
                         </div>
                     </form>
                 </div>
@@ -185,7 +171,7 @@
                         titleEl.textContent = trigger.getAttribute('data-title') || 'Xác nhận thao tác';
                         msgEl.textContent = trigger.getAttribute('data-message') || 'Bạn có chắc chắn muốn thực hiện thao tác này không?';
                         submitBtn.textContent = trigger.getAttribute('data-btn-text') || 'Xác nhận';
-                        submitBtn.className = 'btn px-4 ' + (trigger.getAttribute('data-btn-class') || 'btn-danger');
+                        submitBtn.className = 'btn px-4 ' + (trigger.getAttribute('data-btn-class') || 'btn-primary');
                     });
                 }
             });

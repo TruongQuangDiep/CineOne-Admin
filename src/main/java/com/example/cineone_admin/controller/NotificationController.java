@@ -221,17 +221,6 @@ public class NotificationController {
         return "redirect:/notifications";
     }
 
-    @PostMapping("/{id}/delete")
-    public String delete(@PathVariable Long id, RedirectAttributes redirectAttributes) {
-        try {
-            service.deleteCampaign(id);
-            redirectAttributes.addFlashAttribute("successMessage", "Đã xóa chiến dịch thông báo.");
-        } catch (ResponseStatusException ex) {
-            redirectAttributes.addFlashAttribute("errorMessage", ex.getReason());
-        }
-        return "redirect:/notifications";
-    }
-
     private NotificationCampaignRequest toRequest(NotificationCampaign entity) {
         String defaultAction = "SCHEDULED".equalsIgnoreCase(entity.getStatus()) ? "SCHEDULE"
                 : ("DRAFT".equalsIgnoreCase(entity.getStatus()) ? "DRAFT" : "SEND_NOW");
