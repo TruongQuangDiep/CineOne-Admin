@@ -55,7 +55,14 @@ class SecurityControllerTests {
     void shouldPermitLoginView() throws Exception {
         mockMvc.perform(get("/login"))
                 .andExpect(status().isOk())
-                .andExpect(view().name("auth/login"));
+                .andExpect(view().name("auth/login"))
+                .andExpect(content().string(containsString("id=\"loginForm\"")))
+                .andExpect(content().string(containsString("name=\"email\"")))
+                .andExpect(content().string(containsString("name=\"password\"")))
+                .andExpect(content().string(containsString("name=\"_csrf\"")));
+
+        mockMvc.perform(get("/css/login.css"))
+                .andExpect(status().isOk());
     }
 
     @Test
