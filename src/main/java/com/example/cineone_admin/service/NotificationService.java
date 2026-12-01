@@ -217,12 +217,6 @@ public class NotificationService {
         return campaignRepository.saveAndFlush(campaign);
     }
 
-    @Transactional
-    public void deleteCampaign(Long id) {
-        NotificationCampaign campaign = getCampaignById(id);
-        campaignRepository.delete(campaign);
-    }
-
     @Scheduled(fixedDelay = 60000)
     @Transactional
     public void processScheduledCampaigns() {

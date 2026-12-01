@@ -17,6 +17,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
@@ -236,5 +237,37 @@ class NotificationControllerIntegrationTests {
         NotificationCampaign updated = campaignRepository.findById(due.getCampaignId()).orElseThrow();
         assertEquals("SENT", updated.getStatus());
         assertEquals(1, notificationRepository.countByCampaign_CampaignId(due.getCampaignId()));
+    }
+
+    @Test
+    void doesNotExposeOrAllowDeletingCampaigns() throws Exception {
+        NotificationCampaign draft = new NotificationCampaign();
+        draft.setTitle("Chiến dịch nháp");
+        draft.setMessage("Nội dung nháp.");
+        draft.setType("SYSTEM");
+        draft.setTargetType("ALL_USERS");
+        draft.setStatus("DRAFT");
+        draft = campaignRepository.saveAndFlush(draft);
+
+        NotificationCampaign sent = new NotificationCampaign();
+        sent.setTitle("Chiến dịch đã phát");
+        sent.setMessage("Nội dung đã phát.");
+        sent.setType("PROMOTION");
+        sent.setTargetType("ALL_USERS");
+        sent.setStatus("SENT");
+        sent = campaignRepository.saveAndFlush(sent);
+
+        mvc.perform(get("/notifications"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("/delete"))))
+                .andExpect(content().string(not(containsString("Xóa chiến dịch"))));
+
+        mvc.perform(post("/notifications/{id}/delete", draft.getCampaignId()).with(csrf()))
+                .andExpect(status().isNotFound());
+        mvc.perform(post("/notifications/{id}/delete", sent.getCampaignId()).with(csrf()))
+                .andExpect(status().isNotFound());
+
+        assertTrue(campaignRepository.existsById(draft.getCampaignId()));
+        assertTrue(campaignRepository.existsById(sent.getCampaignId()));
     }
 }
