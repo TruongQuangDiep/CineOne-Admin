@@ -60,5 +60,16 @@ public class ReviewApiController {
                 .data(data)
                 .build());
     }
+
+    @GetMapping("/featured")
+    public ResponseEntity<ApiResponse<List<FeaturedReviewResponse>>> getFeaturedReviews(
+            @RequestParam(defaultValue = "5") int limit) {
+        List<FeaturedReviewResponse> data = reviewService.getFeaturedReviews(limit);
+        return ResponseEntity.ok(ApiResponse.<List<FeaturedReviewResponse>>builder()
+                .status(200)
+                .message("Lấy danh sách đánh giá nổi bật thành công.")
+                .data(data)
+                .build());
+    }
 }
 

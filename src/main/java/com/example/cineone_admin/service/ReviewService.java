@@ -299,4 +299,44 @@ public class ReviewService {
     public record ReviewRow(Long reviewId, Long userId, String userName, String userEmail,
                             Long movieId, String movieTitle, Byte rating, String content,
                             String status, LocalDateTime createdAt) {}
+
+        public List<FeaturedReviewResponse> getFeaturedReviews(int limit) {
+        int safeLimit = Math.max(1, Math.min(limit, 10));
+        List<Review> candidates = reviews.findFeaturedVisibleReviews(PageRequest.of(0, 30));
+
+        List<Review> picked = new ArrayList<>();
+        java.util.Set<Long> seenMovieIds = new java.util.HashSet<>();
+        List<Review> extras = new ArrayList<>();
+
+        for (Review r : candidates) {
+            Long movieId = r.getMovie() != null ? r.getMovie().getMovieId() : null;
+            if (movieId != null && seenMovieIds.add(movieId)) {
+                picked.add(r);
+            } else {
+                extras.add(r);
+            }
+            if (picked.size() >= safeLimit) break;
+        }
+        for (Review r : extras) {
+            if (picked.size() >= safeLimit) break;
+            picked.add(r);
+        }
+
+        return picked.stream().map(r -> {
+            User u = r.getUser();
+            Movie m = r.getMovie();
+            String uName = u != null && u.getFullName() != null && !u.getFullName().isBlank()
+                    ? u.getFullName() : "Khán giả CineOne";
+            String created = r.getCreatedAt() != null ? r.getCreatedAt().format(DATE_FORMATTER) : "";
+            return FeaturedReviewResponse.builder()
+                    .reviewId(r.getReviewId())
+                    .movieId(m != null ? m.getMovieId() : 0L)
+                    .movieTitle(m != null ? m.getTitle() : "")
+                    .userName(uName)
+                    .rating(r.getRating() != null ? r.getRating().intValue() : 5)
+                    .content(r.getContent() != null ? r.getContent() : "")
+                    .createdAt(created)
+                    .build();
+        }).toList();
+    }
 }
