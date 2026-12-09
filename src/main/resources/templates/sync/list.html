@@ -54,21 +54,21 @@
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light"><tr><th>Thời gian</th><th>Nhà cung cấp</th><th>Trạng thái</th><th>Thông điệp</th><th class="text-end pe-3">Thao tác</th></tr></thead>
-                <tbody>
+                <tbody id="sync-logs-tbody">
                 <tr th:each="log : ${logs.content}" th:attr="data-sync-log=${log.id},data-sync-status=${log.status}">
-                    <td th:text="${log.createdAt == null ? '—' : #temporals.format(log.createdAt, 'dd/MM/yyyy HH:mm:ss')}"></td>
+                    <td data-log-time th:text="${log.createdAt == null ? '—' : #temporals.format(log.createdAt, 'dd/MM/yyyy HH:mm:ss')}"></td>
                     <td th:text="${log.providerName}"></td>
                     <td><span data-log-status class="badge" th:classappend="${log.status == 'SUCCESS' ? 'text-bg-success' : (log.status == 'FAILED' ? 'text-bg-danger' : 'text-bg-warning')}"
                               th:text="${log.status == 'SUCCESS' ? 'Thành công' : (log.status == 'FAILED' ? 'Thất bại' : 'Đang xử lý')}"></span></td>
                     <td data-log-summary th:text="${log.summary}"></td>
                     <td class="text-end pe-3"><button type="button" class="btn btn-sm btn-outline-secondary" th:attr="data-log-detail=${log.id}">Xem chi tiết</button></td>
                 </tr>
-                <tr th:if="${logs.empty}"><td colspan="5" class="text-center text-muted py-5">Không có nhật ký đồng bộ phù hợp.</td></tr>
+                <tr th:if="${logs.empty}" data-empty-row><td colspan="5" class="text-center text-muted py-5">Không có nhật ký đồng bộ phù hợp.</td></tr>
                 </tbody>
             </table>
         </div>
         <div class="d-flex justify-content-between align-items-center p-3 flex-wrap gap-2">
-            <small class="text-muted" th:text="|Tổng ${logs.totalElements} lượt đồng bộ|">Tổng 0 lượt đồng bộ</small>
+            <small id="sync-total-count" class="text-muted" th:text="|Tổng ${logs.totalElements} lượt đồng bộ|">Tổng 0 lượt đồng bộ</small>
             <nav aria-label="Phân trang nhật ký" th:if="${logs.totalPages > 1}"><ul class="pagination pagination-sm mb-0">
                 <li class="page-item" th:classappend="${logs.first ? 'disabled' : ''}"><a class="page-link" th:href="@{/sync-logs(providerId=${providerId},status=${status},fromDate=${fromDate},toDate=${toDate},page=${logs.number - 1})}">Trước</a></li>
                 <li class="page-item disabled"><span class="page-link" th:text="|${logs.number + 1} / ${logs.totalPages}|"></span></li>

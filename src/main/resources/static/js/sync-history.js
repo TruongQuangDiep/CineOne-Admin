@@ -100,6 +100,119 @@ function initSyncHistory() {
         return body;
     }
 
+    function pad2(n) {
+        return String(n).padStart(2, '0');
+    }
+
+    function formatDateTime(value) {
+        if (typeof value === 'string') {
+            const m = value.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
+            if (m) {
+                return `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}:${m[6]}`;
+            }
+        } else if (Array.isArray(value) && value.length >= 6) {
+            return `${pad2(value[2])}/${pad2(value[1])}/${value[0]} ${pad2(value[3])}:${pad2(value[4])}:${pad2(value[5])}`;
+        }
+        return null;
+    }
+
+    function formatNow() {
+        const now = new Date();
+        return `${pad2(now.getDate())}/${pad2(now.getMonth() + 1)}/${now.getFullYear()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+    }
+
+    function todayIsoDate() {
+        const now = new Date();
+        return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    }
+
+    function shouldInsertRow(providerId, providerName) {
+        const page = new URLSearchParams(window.location.search).get('page');
+        if (page && page !== '0') return false;
+
+        const filterStatus = document.getElementById('filter-status')?.value || '';
+        if (filterStatus !== '' && filterStatus !== 'PROCESSING') return false;
+
+        const filterProvider = document.getElementById('filter-provider');
+        const filterProviderVal = filterProvider?.value || '';
+        if (filterProviderVal !== '') {
+            const idMatches = providerId != null && String(providerId) !== '' && filterProviderVal === String(providerId);
+            const selectedFilterText = filterProvider.selectedOptions[0]?.text?.trim() || '';
+            const nameMatches = Boolean(providerName) && selectedFilterText === String(providerName).trim();
+            if (!idMatches && !nameMatches) return false;
+        }
+
+        const today = todayIsoDate();
+        const fromVal = document.getElementById('from-date')?.value || '';
+        const toVal = document.getElementById('to-date')?.value || '';
+        if (fromVal && fromVal > today) return false;
+        if (toVal && toVal < today) return false;
+
+        return true;
+    }
+
+    function ensureProcessingRow({ id, providerId, providerName, createdAt, summary }) {
+        const logId = String(id);
+        const existing = document.querySelector('[data-sync-log="' + logId + '"]');
+        if (existing) return existing;
+        if (!shouldInsertRow(providerId, providerName)) return null;
+
+        const tbody = document.getElementById('sync-logs-tbody') || document.querySelector('#sync-content table tbody');
+        if (!tbody) return null;
+
+        const emptyRow = tbody.querySelector('[data-empty-row]');
+        if (emptyRow) emptyRow.remove();
+
+        const tr = document.createElement('tr');
+        tr.dataset.syncLog = logId;
+        tr.dataset.syncStatus = 'PROCESSING';
+
+        const tdTime = document.createElement('td');
+        tdTime.setAttribute('data-log-time', '');
+        tdTime.textContent = formatDateTime(createdAt) || formatNow();
+
+        const tdProvider = document.createElement('td');
+        tdProvider.textContent = providerName || '';
+
+        const tdStatus = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.setAttribute('data-log-status', '');
+        badge.className = 'badge text-bg-warning';
+        badge.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>Đang xử lý<span class="sync-dots"></span>';
+        tdStatus.appendChild(badge);
+
+        const tdSummary = document.createElement('td');
+        tdSummary.setAttribute('data-log-summary', '');
+        tdSummary.textContent = summary || 'Đang đồng bộ…';
+
+        const tdAction = document.createElement('td');
+        tdAction.className = 'text-end pe-3';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-sm btn-outline-secondary';
+        btn.setAttribute('data-log-detail', logId);
+        btn.textContent = 'Xem chi tiết';
+        tdAction.appendChild(btn);
+
+        tr.append(tdTime, tdProvider, tdStatus, tdSummary, tdAction);
+        tbody.prepend(tr);
+
+        const rows = tbody.querySelectorAll('tr[data-sync-log]');
+        if (rows.length > 10) {
+            rows[rows.length - 1].remove();
+        }
+
+        const totalEl = document.getElementById('sync-total-count');
+        if (totalEl) {
+            const match = totalEl.textContent.match(/Tổng (\d+) lượt đồng bộ/);
+            if (match) {
+                totalEl.textContent = `Tổng ${parseInt(match[1], 10) + 1} lượt đồng bộ`;
+            }
+        }
+
+        return tr;
+    }
+
     function watch(id, initialProviderName) {
         id = String(id);
         if (!/^\d+$/.test(id) || watched.has(id)) return;
@@ -108,9 +221,23 @@ function initSyncHistory() {
         async function poll() {
             try {
                 const log = await request(base + '/' + id);
-                const row = document.querySelector('[data-sync-log="' + id + '"]');
+                let row = document.querySelector('[data-sync-log="' + id + '"]');
+                if (!row && log.status === 'PROCESSING') {
+                    row = ensureProcessingRow({
+                        id,
+                        providerId: null,
+                        providerName: log.providerName || initialProviderName,
+                        createdAt: log.createdAt,
+                        summary: log.summary
+                    });
+                }
                 if (row) {
                     row.dataset.syncStatus = log.status;
+                    const timeEl = row.querySelector('[data-log-time]');
+                    const formattedTime = formatDateTime(log.createdAt);
+                    if (timeEl && formattedTime) {
+                        timeEl.textContent = formattedTime;
+                    }
                     const badge = row.querySelector('[data-log-status]');
                     badge.innerHTML = log.status === 'PROCESSING' 
                         ? `<span class="spinner-border spinner-border-sm me-1" role="status"></span>Đang xử lý<span class="sync-dots"></span>`
@@ -166,16 +293,30 @@ function initSyncHistory() {
         submit.disabled = true;
         document.getElementById('sync-start-error').textContent = '';
 
-        const providerSelect = document.getElementById('start-provider');
-        const selectedProviderName = providerSelect.selectedOptions[0]?.text?.replace(/ — Đang đồng bộ$/, '') || '';
+        const selectedOption = selection.selectedOptions[0];
+        const selectedProviderId = selectedOption?.value || '';
+        const selectedProviderName = selectedOption?.text?.replace(/ — Đang đồng bộ$/, '') || '';
 
         try {
             const log = await request(form.action, { method: 'POST', body: new FormData(form) });
             activeId = String(log.id);
             sessionStorage.setItem(key, activeId);
-            selection.selectedOptions[0].disabled = true;
+            if (selectedOption) {
+                selectedOption.disabled = true;
+                if (!selectedOption.text.endsWith(' — Đang đồng bộ')) {
+                    selectedOption.text = `${selectedProviderName} — Đang đồng bộ`;
+                }
+            }
+            selection.value = '';
             bootstrap.Modal.getInstance(document.getElementById('sync-start-modal')).hide();
-            
+
+            ensureProcessingRow({
+                id: activeId,
+                providerId: selectedProviderId,
+                providerName: selectedProviderName,
+                createdAt: null,
+                summary: 'Đang đồng bộ…'
+            });
             // Hiển thị ngay hộp thông báo 2 dòng & bắt đầu đếm giây
             showSyncing(selectedProviderName, 'Đã gửi yêu cầu đồng bộ. Đang khởi tạo và thu thập dữ liệu...');
             watch(activeId, selectedProviderName);
@@ -186,8 +327,10 @@ function initSyncHistory() {
         }
     });
 
-    // Xem chi tiết nhật ký trong Modal
-    document.querySelectorAll('[data-log-detail]').forEach(button => button.addEventListener('click', async () => {
+    // Xem chi tiết nhật ký trong Modal (delegated để hỗ trợ cả dòng mới thêm động)
+    (document.getElementById('sync-content') || document).addEventListener('click', async event => {
+        const button = event.target.closest('[data-log-detail]');
+        if (!button) return;
         const summary = document.getElementById('sync-detail-summary');
         const body = document.getElementById('sync-detail-body');
         summary.textContent = 'Đang tải…'; body.textContent = '';
@@ -197,7 +340,7 @@ function initSyncHistory() {
             summary.textContent = log.providerName + ' · ' + labels[log.status] + ' · ' + log.summary;
             body.textContent = log.detail || 'Chưa có thông điệp.';
         } catch (error) { summary.textContent = error.message; }
-    }));
+    });
 
     // Bộ lọc ngày
     document.getElementById('sync-filter').addEventListener('submit', event => {
@@ -206,8 +349,6 @@ function initSyncHistory() {
         to.setCustomValidity(from.value && to.value && from.value > to.value ? 'Ngày kết thúc phải từ ngày bắt đầu trở đi.' : '');
         if (!to.checkValidity()) { event.preventDefault(); to.reportValidity(); }
     });
-    document.getElementById('to-date').addEventListener('input', event => event.target.setCustomValidity(''));
-    document.getElementById('from-date').addEventListener('input', () => document.getElementById('to-date').setCustomValidity(''));
     document.getElementById('to-date').addEventListener('input', event => event.target.setCustomValidity(''));
     document.getElementById('from-date').addEventListener('input', () => document.getElementById('to-date').setCustomValidity(''));
 }
