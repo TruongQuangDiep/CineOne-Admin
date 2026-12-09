@@ -23,6 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.List;
 
 @Service
@@ -110,9 +111,18 @@ public class TicketService {
         }
 
         LocalDateTime now = LocalDateTime.now();
-        return ticketRepository.findByBooking_User_UserIdOrderByShowtimeStartAsc(user.getUserId())
+        var stream = ticketRepository.findByBooking_User_UserIdOrderByShowtimeStartAsc(user.getUserId())
                 .stream()
-                .filter(ticket -> filterByTab(ticket, tab, now))
+                .filter(ticket -> filterByTab(ticket, tab, now));
+
+        if ("HISTORY".equalsIgnoreCase(tab)) {
+            stream = stream.sorted(
+                    Comparator.comparing(Ticket::getShowtimeStart, Comparator.nullsLast(Comparator.reverseOrder()))
+                            .thenComparing(Ticket::getTicketId, Comparator.nullsLast(Comparator.reverseOrder()))
+            );
+        }
+
+        return stream
                 .map(this::toResponse)
                 .toList();
     }
