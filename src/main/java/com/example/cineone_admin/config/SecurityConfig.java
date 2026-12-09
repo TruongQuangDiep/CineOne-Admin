@@ -44,6 +44,7 @@ public class SecurityConfig {
                         "/api/v1/cinemas", "/api/v1/cinemas/**",
                         "/api/v1/showtimes", "/api/v1/showtimes/**",
                         "/api/v1/reviews/movie/**",
+                        "/api/v1/reviews/featured",
                         "/api/v1/faq", "/api/v1/faq/**").permitAll()
 
                 // Endpoint REST API bắt buộc xác thực qua Token
