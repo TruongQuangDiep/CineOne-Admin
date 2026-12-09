@@ -3,6 +3,7 @@ package com.example.cineone_admin.controller.api;
 import com.example.cineone_admin.dto.catalog.MovieDetailResponse;
 import com.example.cineone_admin.dto.catalog.MovieResponse;
 import com.example.cineone_admin.service.CatalogService;
+import com.example.cineone_admin.tmdb.TmdbCastService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
@@ -25,6 +26,7 @@ import java.util.Map;
 public class MovieApiController {
 
     private final CatalogService catalogService;
+    private final TmdbCastService tmdbCastService;
 
     @GetMapping
     public ResponseEntity<Map<String, Object>> getMovies(
@@ -56,7 +58,8 @@ public class MovieApiController {
     public ResponseEntity<Map<String, Object>> getMovieDetail(@PathVariable Long id) {
         CatalogService.MovieRow row = catalogService.movie(id);
         Double rating = catalogService.ratingsFor(List.of(id)).getOrDefault(id, 0.0);
-        MovieDetailResponse data = MovieDetailResponse.from(row, rating);
+        List<MovieDetailResponse.CastMemberResponse> castMembers = tmdbCastService.resolveCastMembers(row.movie());
+        MovieDetailResponse data = MovieDetailResponse.from(row, rating, castMembers);
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("success", true);

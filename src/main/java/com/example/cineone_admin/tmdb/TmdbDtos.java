@@ -32,7 +32,15 @@ public final class TmdbDtos {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Credits(List<Cast> cast, List<Crew> crew) {}
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Cast(String name, Integer order) {}
+    public record Cast(
+            String name,
+            Integer order,
+            @JsonProperty("profile_path") String profilePath,
+            String character) {
+        public Cast(String name, Integer order) {
+            this(name, order, null, null);
+        }
+    }
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record Crew(String name, String job) {}
     @JsonIgnoreProperties(ignoreUnknown = true)
