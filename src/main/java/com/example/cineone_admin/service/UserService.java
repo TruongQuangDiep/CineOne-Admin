@@ -131,13 +131,19 @@ public class UserService {
             user.setFullName(request.getFullName());
         }
         if (request.getPhone() != null) {
-            user.setPhone(request.getPhone());
+            String normalizedPhone = request.getPhone().trim();
+            if (normalizedPhone.isEmpty()) {
+                user.setPhone(null);
+                user.setPhoneVerified(false);
+            } else {
+                user.setPhone(normalizedPhone);
+            }
         }
         if (request.getHomeAddress() != null) {
             user.setHomeAddress(request.getHomeAddress());
         }
         if (request.getPhoneVerified() != null) {
-            user.setPhoneVerified(request.getPhoneVerified());
+            user.setPhoneVerified(user.getPhone() != null && Boolean.TRUE.equals(request.getPhoneVerified()));
         }
 
         users.save(user);
