@@ -5,6 +5,8 @@ import com.example.cineone_admin.service.SystemSettingsService;
 import jakarta.persistence.EntityManager;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
@@ -12,6 +14,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class SyncLogService {
+    private static final Logger LOG = LoggerFactory.getLogger(SyncLogService.class);
+    static final String STARTUP_INTERRUPTED_MESSAGE =
+            "{\"errors\":[{\"reason\":\"Lượt đồng bộ bị gián đoạn do máy chủ khởi động lại.\"}]}";
+
     private final EntityManager em;
     private final JsonMapper json = JsonMapper.builder().build();
 
@@ -49,6 +55,22 @@ public class SyncLogService {
                         "Lượt đồng bộ bị gián đoạn. Hãy kiểm tra dữ liệu và nhật ký máy chủ trước khi chạy lại.");
             }
         }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int failAllUnfinishedOnStartup() {
+        var staleLogs = em.createQuery(
+                "select l from ProviderSyncLog l where l.status = 'PROCESSING'", ProviderSyncLog.class)
+                .getResultList();
+        for (var log : staleLogs) {
+            log.setStatus("FAILED");
+            log.setMessage(STARTUP_INTERRUPTED_MESSAGE);
+        }
+        if (!staleLogs.isEmpty()) {
+            em.flush();
+            LOG.warn("Marked {} unfinished PROCESSING sync log(s) as FAILED on startup", staleLogs.size());
+        }
+        return staleLogs.size();
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

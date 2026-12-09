@@ -40,6 +40,7 @@ class SyncHistoryControllerIntegrationTests {
     @Autowired SyncLogService logService;
     @Autowired SyncHistoryService history;
     @Autowired ManualSyncService manual;
+    @Autowired SyncStartupRecovery startupRecovery;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean CinemaSyncService sync;
     @MockitoBean(name = "manualSyncExecutor") ThreadPoolTaskExecutor executor;
@@ -164,6 +165,23 @@ class SyncHistoryControllerIntegrationTests {
         doThrow(new org.springframework.core.task.TaskRejectedException("full")).when(executor).execute(any(Runnable.class));
         assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> manual.start(active.getProviderId()));
         assertTrue(logs.findAll().stream().allMatch(l -> l.getStatus().equals("FAILED")));
+    }
+
+    @Test void startupRecoveryMarksOnlyProcessingLogsFailedAndUnlocksProvider() {
+        var okLog = log(active, "SUCCESS", "{}", "2026-10-25 12:00:00");
+        Long staleId = logService.start(active.getProviderId());
+        var conflict = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> manual.start(active.getProviderId()));
+        assertEquals(409, conflict.getStatusCode().value());
+
+        startupRecovery.recoverUnfinishedSyncs();
+
+        var recovered = history.get(staleId);
+        assertEquals("FAILED", recovered.status());
+        assertTrue(recovered.detail().contains("Lượt đồng bộ bị gián đoạn do máy chủ khởi động lại."));
+        assertEquals("SUCCESS", history.get(okLog.getSyncLogId()).status());
+        assertEquals(0, logService.failAllUnfinishedOnStartup());
+        assertNotNull(manual.start(active.getProviderId()));
     }
 
     private DataProvider provider(String code, String name, String status) {
