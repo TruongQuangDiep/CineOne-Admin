@@ -10,6 +10,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDate;
+import java.util.List;
 
 @Getter
 @Setter
@@ -34,10 +35,20 @@ public class MovieDetailResponse {
     private String country;
     private String director;
     private String castInfo;
+    private List<CastMemberResponse> castMembers;
     private String description;
     private String status;
 
+    public record CastMemberResponse(String name, String avatarUrl, String character) {}
+
     public static MovieDetailResponse from(CatalogService.MovieRow row, Double rating) {
+        return from(row, rating, List.of());
+    }
+
+    public static MovieDetailResponse from(
+            CatalogService.MovieRow row,
+            Double rating,
+            List<CastMemberResponse> castMembers) {
         Movie m = row.movie();
         String normalizedGenres = "—".equals(row.genres()) || row.genres() == null ? "" : row.genres();
         return MovieDetailResponse.builder()
@@ -55,6 +66,7 @@ public class MovieDetailResponse {
                 .country(m.getCountry())
                 .director(m.getDirector())
                 .castInfo(m.getCastInfo())
+                .castMembers(castMembers != null ? castMembers : List.of())
                 .description(m.getDescription())
                 .status(m.getStatus())
                 .build();
