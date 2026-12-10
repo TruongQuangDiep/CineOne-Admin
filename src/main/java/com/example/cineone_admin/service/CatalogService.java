@@ -135,10 +135,14 @@ public class CatalogService {
     }
 
     public Page<Showtime> showtimes(String cinema, String movie, LocalDate date, String status, int page) {
-        return showtimes(null, null, cinema, movie, date, status, page);
+        return showtimes(null, null, cinema, movie, date, status, false, page);
     }
 
     public Page<Showtime> showtimes(Long movieId, Long cinemaId, String cinema, String movie, LocalDate date, String status, int page) {
+        return showtimes(movieId, cinemaId, cinema, movie, date, status, false, page);
+    }
+
+    public Page<Showtime> showtimes(Long movieId, Long cinemaId, String cinema, String movie, LocalDate date, String status, boolean upcomingOnly, int page) {
         validateStatus(status, "OPEN", "CLOSED", "CANCELLED", "ENDED");
         var params = new HashMap<String, Object>();
         String where = " where " + visible("SHOWTIME", "x.showtimeId")
@@ -159,9 +163,17 @@ public class CatalogService {
             params.put("from", date.atStartOfDay()); params.put("to", date.plusDays(1).atStartOfDay());
             where += " and x.startTime >= :from and x.startTime < :to";
         }
+        if (upcomingOnly) {
+            params.put("now", ShowtimeBookingRules.now());
+            where += " and x.startTime > :now";
+            if (status == null || status.isBlank()) {
+                where += " and x.status = 'OPEN'";
+            }
+        }
+        String order = upcomingOnly ? "x.startTime asc, x.showtimeId asc" : "x.startTime desc, x.showtimeId desc";
         return page(Showtime.class, "select x from Showtime x join fetch x.movie join fetch x.room r"
                         + " join fetch r.cinema c join fetch c.brand", "select count(x) from Showtime x",
-                where, "x.startTime desc, x.showtimeId desc", params, page);
+                where, order, params, page);
     }
 
     public Page<FnbItem> fnb(String q, String cinema, Long cinemaId, String status, int page) {
@@ -243,6 +255,7 @@ public class CatalogService {
     public List<Seat> seatsForShowtime(Long showtimeId) {
         Showtime showtime = one(Showtime.class, "select x from Showtime x where x.showtimeId = :id and "
                 + visible("SHOWTIME", "x.showtimeId"), showtimeId);
+        ShowtimeBookingRules.assertBookable(showtime);
         if (showtime.getRoom() == null) {
             return Collections.emptyList();
         }

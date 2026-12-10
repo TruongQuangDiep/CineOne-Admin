@@ -166,6 +166,7 @@ public class BookingService {
         Long showtimeId = request.showtimeId();
         Showtime showtime = showtimeRepository.findById(showtimeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy suất chiếu ID: " + showtimeId));
+        ShowtimeBookingRules.assertBookable(showtime);
         List<BookingSeat> seats = priceSeats(request.seatIds(), showtime);
         List<BookingFnb> food = priceFnb(request.fnbItems(), showtime.getRoom().getCinema().getCinemaId());
         BigDecimal subtotal = seats.stream().map(BookingSeat::getSeatPrice).reduce(BigDecimal.ZERO, BigDecimal::add)
