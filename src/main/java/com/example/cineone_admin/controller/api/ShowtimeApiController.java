@@ -38,9 +38,10 @@ public class ShowtimeApiController {
             @RequestParam(defaultValue = "") String movie,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             @RequestParam(defaultValue = "") String status,
+            @RequestParam(defaultValue = "true") boolean upcomingOnly,
             @RequestParam(defaultValue = "0") int page) {
 
-        Page<Showtime> showtimePage = catalogService.showtimes(movieId, cinemaId, cinema, movie, date, status, page);
+        Page<Showtime> showtimePage = catalogService.showtimes(movieId, cinemaId, cinema, movie, date, status, upcomingOnly, page);
         List<ShowtimeResponse> data = showtimePage.getContent().stream()
                 .map(ShowtimeResponse::from)
                 .toList();
