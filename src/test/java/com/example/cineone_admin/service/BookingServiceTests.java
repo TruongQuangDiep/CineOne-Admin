@@ -1,11 +1,16 @@
 package com.example.cineone_admin.service;
 
 import com.example.cineone_admin.dto.booking.BookingResponse;
+import com.example.cineone_admin.dto.booking.CreateBookingRequest;
 import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.entity.*;
 import com.example.cineone_admin.enums.BookingStatus;
 import com.example.cineone_admin.exception.ResourceNotFoundException;
 import com.example.cineone_admin.repository.BookingRepository;
+import com.example.cineone_admin.repository.ShowtimeRepository;
+import com.example.cineone_admin.repository.UserRepository;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,6 +36,12 @@ class BookingServiceTests {
 
     @Mock
     private BookingRepository bookingRepository;
+
+    @Mock
+    private ShowtimeRepository showtimeRepository;
+
+    @Mock
+    private UserRepository userRepository;
 
     @InjectMocks
     private BookingService bookingService;
@@ -129,5 +140,49 @@ class BookingServiceTests {
         assertNull(dto.getCustomerName());
         assertNull(dto.getMovieTitle());
         assertEquals(BookingStatus.PENDING, dto.getStatus()); // Fallback thành công
+    }
+
+    @Test
+    void createBookingFromMobile_RejectsWhenShowtimeAlreadyStarted() {
+        User user = mockBooking.getUser();
+        Authentication auth = new UsernamePasswordAuthenticationToken("10", "N/A", List.of());
+        Showtime pastShowtime = new Showtime();
+        pastShowtime.setShowtimeId(20L);
+        pastShowtime.setStatus("OPEN");
+        pastShowtime.setStartTime(ShowtimeBookingRules.now().minusMinutes(1));
+
+        when(userRepository.findById(10L)).thenReturn(Optional.of(user));
+        when(showtimeRepository.findById(20L)).thenReturn(Optional.of(pastShowtime));
+
+        CreateBookingRequest request = new CreateBookingRequest(
+                20L, List.of(1L), List.of(), BigDecimal.valueOf(85000), BigDecimal.ZERO, null
+        );
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> bookingService.createBookingFromMobile(request, auth));
+        assertEquals(ShowtimeBookingRules.MSG_SHOWTIME_STARTED, ex.getMessage());
+        verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void createBookingFromMobile_RejectsWhenShowtimeIsNotOpen() {
+        User user = mockBooking.getUser();
+        Authentication auth = new UsernamePasswordAuthenticationToken("10", "N/A", List.of());
+        Showtime closedShowtime = new Showtime();
+        closedShowtime.setShowtimeId(20L);
+        closedShowtime.setStatus("CLOSED");
+        closedShowtime.setStartTime(ShowtimeBookingRules.now().plusHours(2));
+
+        when(userRepository.findById(10L)).thenReturn(Optional.of(user));
+        when(showtimeRepository.findById(20L)).thenReturn(Optional.of(closedShowtime));
+
+        CreateBookingRequest request = new CreateBookingRequest(
+                20L, List.of(1L), List.of(), BigDecimal.valueOf(85000), BigDecimal.ZERO, null
+        );
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> bookingService.createBookingFromMobile(request, auth));
+        assertEquals(ShowtimeBookingRules.MSG_SHOWTIME_CLOSED, ex.getMessage());
+        verify(bookingRepository, never()).save(any());
     }
 }

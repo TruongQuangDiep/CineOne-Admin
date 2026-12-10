@@ -21,6 +21,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
@@ -59,6 +60,8 @@ class SeatHoldServiceTests {
         sampleShowtime = new Showtime();
         sampleShowtime.setShowtimeId(100L);
         sampleShowtime.setRoom(sampleRoom);
+        sampleShowtime.setStartTime(LocalDateTime.now(ShowtimeBookingRules.BOOKING_ZONE).plusHours(2));
+        sampleShowtime.setStatus("OPEN");
 
         seat1 = new Seat();
         seat1.setSeatId(1L);
@@ -422,5 +425,39 @@ class SeatHoldServiceTests {
             seatHoldService.releaseSeats(100L, 99L, List.of(1L, 1L))
         );
         assertTrue(ex.getMessage().contains("không được chứa ghế trùng lặp"));
+    }
+
+    @Test
+    @DisplayName("Chặn giữ ghế khi suất chiếu đã bắt đầu hoặc đã qua giờ chiếu")
+    void holdSeats_ShouldThrowBusinessException_WhenShowtimeAlreadyStarted() {
+        sampleShowtime.setStartTime(ShowtimeBookingRules.now().minusMinutes(1));
+
+        SeatHoldRequest request = new SeatHoldRequest();
+        request.setShowtimeId(100L);
+        request.setSeatIds(List.of(1L));
+        request.setUserId(99L);
+
+        when(showtimeRepository.findById(100L)).thenReturn(Optional.of(sampleShowtime));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> seatHoldService.holdSeats(request));
+        assertEquals(ShowtimeBookingRules.MSG_SHOWTIME_STARTED, ex.getMessage());
+        verifyNoInteractions(firestore);
+    }
+
+    @Test
+    @DisplayName("Chặn giữ ghế khi suất chiếu không ở trạng thái OPEN")
+    void holdSeats_ShouldThrowBusinessException_WhenShowtimeIsNotOpen() {
+        sampleShowtime.setStatus("CLOSED");
+
+        SeatHoldRequest request = new SeatHoldRequest();
+        request.setShowtimeId(100L);
+        request.setSeatIds(List.of(1L));
+        request.setUserId(99L);
+
+        when(showtimeRepository.findById(100L)).thenReturn(Optional.of(sampleShowtime));
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> seatHoldService.holdSeats(request));
+        assertEquals(ShowtimeBookingRules.MSG_SHOWTIME_CLOSED, ex.getMessage());
+        verifyNoInteractions(firestore);
     }
 }

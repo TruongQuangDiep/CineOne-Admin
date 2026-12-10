@@ -5,6 +5,7 @@ import com.example.cineone_admin.enums.*;
 import com.example.cineone_admin.model.RoomType;
 import com.example.cineone_admin.repository.BookingRepository;
 import com.example.cineone_admin.service.CatalogService;
+import com.example.cineone_admin.service.ShowtimeBookingRules;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +46,7 @@ class CatalogControllerIntegrationTests {
     Movie movie;
     Genre genre;
     Showtime showtime;
+    LocalDate futureShowDate;
     FnbItem food;
 
     @BeforeEach void setup() {
@@ -64,7 +66,8 @@ class CatalogControllerIntegrationTests {
         MovieGenre link = new MovieGenre(); link.setMovie(movie); link.setGenre(genre);
         MovieGenreId linkId = new MovieGenreId(); linkId.setMovieId(movie.getMovieId()); linkId.setGenreId(genre.getGenreId());
         link.setId(linkId); persist(link);
-        showtime = showtime(LocalDateTime.of(2026, 10, 25, 23, 0));
+        futureShowDate = LocalDate.now(ShowtimeBookingRules.BOOKING_ZONE).plusDays(2);
+        showtime = showtime(futureShowDate.atTime(23, 0));
         food = food(cinema, "Combo đôi", "99000.00"); food(other, "Combo đôi", "109000.00");
         em.flush();
     }
@@ -104,9 +107,9 @@ class CatalogControllerIntegrationTests {
     }
 
     @Test void dateFilterUsesStartDateWithExclusiveNextMidnight() {
-        showtime(LocalDateTime.of(2026, 10, 25, 0, 0)); showtime(LocalDateTime.of(2026, 10, 26, 0, 0)); em.flush();
-        assertEquals(2, catalog.showtimes("Quang Trung", "phim mẫu", LocalDate.of(2026, 10, 25), "OPEN", 0).getTotalElements());
-        assertEquals(1, catalog.showtimes("", "", LocalDate.of(2026, 10, 26), "", 0).getTotalElements());
+        showtime(futureShowDate.atTime(0, 0)); showtime(futureShowDate.plusDays(1).atTime(0, 0)); em.flush();
+        assertEquals(2, catalog.showtimes("Quang Trung", "phim mẫu", futureShowDate, "OPEN", 0).getTotalElements());
+        assertEquals(1, catalog.showtimes("", "", futureShowDate.plusDays(1), "", 0).getTotalElements());
         assertEquals(0, catalog.showtimes("", "", null, "CANCELLED", 0).getTotalElements());
     }
 

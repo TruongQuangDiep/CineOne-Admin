@@ -64,6 +64,7 @@ public class SeatHoldService {
 
         Showtime showtime = showtimeRepository.findById(request.getShowtimeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy suất chiếu ID: " + request.getShowtimeId()));
+        ShowtimeBookingRules.assertBookable(showtime);
 
         List<Seat> seats = seatRepository.findAllById(request.getSeatIds());
         if (seats.size() != request.getSeatIds().size()) {

@@ -3,6 +3,8 @@ package com.example.cineone_admin.service;
 import com.example.cineone_admin.dto.payment.PaymentResponse;
 import com.example.cineone_admin.entity.Booking;
 import com.example.cineone_admin.entity.Payment;
+import com.example.cineone_admin.entity.Showtime;
+import com.example.cineone_admin.entity.Ticket;
 import com.example.cineone_admin.enums.PaymentStatus;
 import com.example.cineone_admin.exception.ResourceNotFoundException;
 import com.example.cineone_admin.exception.BusinessException;
@@ -185,5 +187,55 @@ class PaymentServiceTests {
         when(bookingRepository.findForPaymentUpdate(77L)).thenReturn(Optional.of(confirmed));
         paymentService.processExpiredBooking(77L);
         verifyNoInteractions(payOS, voucherUsageRepository, ticketService);
+    }
+
+    @Test
+    void createPaymentLink_ThrowsWhenShowtimeAlreadyStarted() {
+        Showtime pastShowtime = new Showtime();
+        pastShowtime.setShowtimeId(20L);
+        pastShowtime.setStatus("OPEN");
+        pastShowtime.setStartTime(ShowtimeBookingRules.now().minusMinutes(5));
+
+        Booking booking = new Booking();
+        booking.setBookingId(58L);
+        booking.setStatus(BookingStatus.HELD);
+        booking.setHoldExpiresAt(LocalDateTime.now().plusMinutes(5));
+        booking.setShowtime(pastShowtime);
+
+        when(bookingRepository.findForPaymentUpdate(58L)).thenReturn(Optional.of(booking));
+        when(paymentRepository.findByBookingForUpdate(booking)).thenReturn(Optional.empty());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> paymentService.createPaymentLink(58L));
+        assertEquals(ShowtimeBookingRules.MSG_SHOWTIME_STARTED, ex.getMessage());
+        verifyNoInteractions(payOS);
+    }
+
+    @Test
+    void getPaymentStatusByBookingId_PopulatesRealTicketDetailsWhenConfirmed() {
+        Booking booking = new Booking();
+        booking.setBookingId(88L);
+        booking.setBookingCode("CNE88");
+        booking.setStatus(BookingStatus.CONFIRMED);
+
+        Ticket ticket = new Ticket();
+        ticket.setTicketCode("CNE88");
+        ticket.setMovieTitle("Deadpool và Wolverine");
+        ticket.setCinemaName("Beta Quang Trung");
+        ticket.setRoomName("Room 01");
+        ticket.setSeatInfo("F6");
+        ticket.setShowtimeStart(LocalDateTime.of(2026, 12, 11, 19, 0));
+
+        when(bookingRepository.findForPaymentUpdate(88L)).thenReturn(Optional.of(booking));
+        when(paymentRepository.findByBookingForUpdate(booking)).thenReturn(Optional.empty());
+        when(ticketService.createTicketForBooking(booking)).thenReturn(ticket);
+
+        var status = paymentService.getPaymentStatusByBookingId(88L);
+
+        assertEquals(true, status.get("isPaid"));
+        assertEquals("Deadpool và Wolverine", status.get("movieTitle"));
+        assertEquals("Beta Quang Trung", status.get("cinemaName"));
+        assertEquals("Room 01", status.get("roomName"));
+        assertEquals("F6", status.get("seatCodes"));
+        assertEquals("19:00 - 11/12/2026", status.get("showtimeStart"));
     }
 }
