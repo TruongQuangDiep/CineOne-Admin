@@ -78,13 +78,20 @@ public class TicketService {
 
         if (booking.getUser() != null) {
             try {
+                String timeStr = savedTicket.getShowtimeStart() != null
+                        ? savedTicket.getShowtimeStart().format(DateTimeFormatter.ofPattern("HH:mm - dd/MM/yyyy"))
+                        : "";
+                String locationStr = savedTicket.getRoomName() != null && !savedTicket.getRoomName().isBlank()
+                        ? savedTicket.getCinemaName() + " - " + savedTicket.getRoomName()
+                        : savedTicket.getCinemaName();
+                String timeSuffix = timeStr.isBlank() ? "" : " lúc " + timeStr;
                 notificationService.createAutoUserNotification(
                         booking.getUser(),
                         "BOOKING",
                         "Đặt vé thành công",
                         "Bạn đã đặt vé " + savedTicket.getMovieTitle()
                                 + " (" + savedTicket.getSeatInfo() + ") tại "
-                                + savedTicket.getCinemaName() + " thành công. Mã vé: "
+                                + locationStr + timeSuffix + " thành công. Mã vé: "
                                 + savedTicket.getTicketCode()
                 );
             } catch (Exception ignored) {
@@ -175,7 +182,7 @@ public class TicketService {
         LocalDateTime showDateTime = ticket.getShowtimeStart();
         String showDate = showDateTime != null ? showDateTime.format(DateTimeFormatter.ofPattern("dd/MM/yyyy")) : null;
         String showTime = showDateTime != null ? showDateTime.format(DateTimeFormatter.ofPattern("HH:mm")) : null;
-        String showDateTimeText = showDateTime != null ? showDateTime.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")) : null;
+        String showDateTimeText = showDateTime != null ? showDateTime.format(DateTimeFormatter.ofPattern("HH:mm - dd/MM/yyyy")) : null;
 
         TicketResponse ticketResponse = TicketResponse.builder()
                 .ticketId(ticket.getTicketId())

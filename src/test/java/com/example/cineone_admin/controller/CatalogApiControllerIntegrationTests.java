@@ -4,6 +4,7 @@ import com.example.cineone_admin.entity.*;
 import com.example.cineone_admin.enums.SeatStatus;
 import com.example.cineone_admin.enums.SeatType;
 import com.example.cineone_admin.model.RoomType;
+import com.example.cineone_admin.service.ShowtimeBookingRules;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,7 @@ class CatalogApiControllerIntegrationTests {
     private Movie comingSoonMovie;
     private Genre actionGenre;
     private Showtime showtime;
+    private LocalDate futureShowDate;
     private FnbItem popcornCombo;
 
     @BeforeEach
@@ -151,11 +153,12 @@ class CatalogApiControllerIntegrationTests {
         review2.setStatus("VISIBLE");
         persist(review2);
 
+        futureShowDate = LocalDate.now(ShowtimeBookingRules.BOOKING_ZONE).plusDays(2);
         showtime = new Showtime();
         showtime.setMovie(nowShowingMovie);
         showtime.setRoom(room);
-        showtime.setStartTime(LocalDateTime.of(2026, 11, 2, 19, 30));
-        showtime.setEndTime(LocalDateTime.of(2026, 11, 2, 21, 30));
+        showtime.setStartTime(futureShowDate.atTime(19, 30));
+        showtime.setEndTime(futureShowDate.atTime(21, 30));
         showtime.setBasePrice(new BigDecimal("85000.00"));
         showtime.setStatus("OPEN");
         persist(showtime);
@@ -286,11 +289,12 @@ class CatalogApiControllerIntegrationTests {
 
     @Test
     void anonymousUserCanFilterShowtimesByMovieIdCinemaIdAndDate() throws Exception {
+        String dateStr = futureShowDate.toString();
         mvc.perform(get("/api/v1/showtimes")
                         .with(anonymous())
                         .param("movieId", nowShowingMovie.getMovieId().toString())
                         .param("cinemaId", hcmCinema.getCinemaId().toString())
-                        .param("date", "2026-11-02"))
+                        .param("date", dateStr))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.status").value(200))
@@ -300,8 +304,8 @@ class CatalogApiControllerIntegrationTests {
                 .andExpect(jsonPath("$.data[0].cinemaId").value(hcmCinema.getCinemaId()))
                 .andExpect(jsonPath("$.data[0].roomId").value(room.getRoomId()))
                 .andExpect(jsonPath("$.data[0].roomName").value("Room 01"))
-                .andExpect(jsonPath("$.data[0].startTime").value("2026-11-02T19:30:00"))
-                .andExpect(jsonPath("$.data[0].endTime").value("2026-11-02T21:30:00"))
+                .andExpect(jsonPath("$.data[0].startTime").value(dateStr + "T19:30:00"))
+                .andExpect(jsonPath("$.data[0].endTime").value(dateStr + "T21:30:00"))
                 .andExpect(jsonPath("$.data[0].price").value(85000.0));
 
         mvc.perform(get("/api/v1/showtimes")
@@ -310,6 +314,48 @@ class CatalogApiControllerIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data", hasSize(0)));
+    }
+
+    @Test
+    void showtimesApiHidesPastAndClosedShowtimesByDefaultAndBlocksSeatsForPastShowtime() throws Exception {
+        LocalDateTime pastStart = ShowtimeBookingRules.now().minusHours(2);
+        Showtime pastShowtime = new Showtime();
+        pastShowtime.setMovie(nowShowingMovie);
+        pastShowtime.setRoom(room);
+        pastShowtime.setStartTime(pastStart);
+        pastShowtime.setEndTime(pastStart.plusHours(2));
+        pastShowtime.setBasePrice(new BigDecimal("85000.00"));
+        pastShowtime.setStatus("OPEN");
+        persist(pastShowtime);
+
+        Showtime closedFutureShowtime = new Showtime();
+        closedFutureShowtime.setMovie(nowShowingMovie);
+        closedFutureShowtime.setRoom(room);
+        closedFutureShowtime.setStartTime(futureShowDate.atTime(21, 0));
+        closedFutureShowtime.setEndTime(futureShowDate.atTime(23, 0));
+        closedFutureShowtime.setBasePrice(new BigDecimal("85000.00"));
+        closedFutureShowtime.setStatus("CLOSED");
+        persist(closedFutureShowtime);
+        em.flush();
+
+        mvc.perform(get("/api/v1/showtimes")
+                        .with(anonymous())
+                        .param("movieId", nowShowingMovie.getMovieId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(1)))
+                .andExpect(jsonPath("$.data[0].showtimeId").value(showtime.getShowtimeId()));
+
+        mvc.perform(get("/api/v1/showtimes")
+                        .with(anonymous())
+                        .param("movieId", nowShowingMovie.getMovieId().toString())
+                        .param("upcomingOnly", "false"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(3)));
+
+        mvc.perform(get("/api/v1/showtimes/{id}/seats", pastShowtime.getShowtimeId()).with(anonymous()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.status").value(400));
     }
 
     @Test

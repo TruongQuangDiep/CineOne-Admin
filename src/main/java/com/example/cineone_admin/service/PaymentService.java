@@ -5,6 +5,7 @@ import com.example.cineone_admin.dto.payment.PaymentResponse;
 import com.example.cineone_admin.entity.Booking;
 import com.example.cineone_admin.entity.BookingSeat;
 import com.example.cineone_admin.entity.Payment;
+import com.example.cineone_admin.entity.Ticket;
 import com.example.cineone_admin.enums.BookingStatus;
 import com.example.cineone_admin.enums.PaymentStatus;
 import com.example.cineone_admin.exception.ResourceNotFoundException;
@@ -45,6 +46,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.time.Duration;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 @Slf4j
 @Service
@@ -186,8 +188,19 @@ public class PaymentService {
                     throw new BusinessException("Số tiền giao dịch trên payOS chưa khớp với đơn vé.");
                 }
                 confirmBookingPaid(booking, existingPayment);
+                return PaymentLinkResponse.builder()
+                        .orderCode(existingOrderCode)
+                        .checkoutUrl(existingPayment.getPaymentUrl())
+                        .qrCode("")
+                        .status(gatewayStatus)
+                        .expiredAt(expiredAtEpoch)
+                        .remainingSeconds(remainingSeconds)
+                        .build();
             }
-            if ("PENDING".equalsIgnoreCase(gatewayStatus) || "PAID".equalsIgnoreCase(gatewayStatus)) {
+            if ("PENDING".equalsIgnoreCase(gatewayStatus)) {
+                if (booking.getShowtime() != null) {
+                    ShowtimeBookingRules.assertBookable(booking.getShowtime());
+                }
                 return PaymentLinkResponse.builder()
                         .orderCode(existingOrderCode)
                         .checkoutUrl(existingPayment.getPaymentUrl())
@@ -200,6 +213,10 @@ public class PaymentService {
             if (!"CANCELLED".equalsIgnoreCase(gatewayStatus) && !"EXPIRED".equalsIgnoreCase(gatewayStatus)) {
                 throw new BusinessException("Chưa xác định được trạng thái link thanh toán hiện tại. Vui lòng thử lại.");
             }
+        }
+
+        if (booking.getShowtime() != null) {
+            ShowtimeBookingRules.assertBookable(booking.getShowtime());
         }
 
         long orderCode = System.currentTimeMillis() % 1000000000L;
@@ -397,7 +414,24 @@ public class PaymentService {
         statusMap.put("isPaid", isConfirmed);
         statusMap.put("status", currentStatus);
         if (isConfirmed) {
-            ticketService.createTicketForBooking(booking);
+            Ticket ticket = ticketService.createTicketForBooking(booking);
+            if (ticket != null) {
+                if (ticket.getMovieTitle() != null) {
+                    statusMap.put("movieTitle", ticket.getMovieTitle());
+                }
+                if (ticket.getCinemaName() != null) {
+                    statusMap.put("cinemaName", ticket.getCinemaName());
+                }
+                if (ticket.getRoomName() != null) {
+                    statusMap.put("roomName", ticket.getRoomName());
+                }
+                if (ticket.getSeatInfo() != null) {
+                    statusMap.put("seatCodes", ticket.getSeatInfo());
+                }
+                if (ticket.getShowtimeStart() != null) {
+                    statusMap.put("showtimeStart", ticket.getShowtimeStart().format(DateTimeFormatter.ofPattern("HH:mm - dd/MM/yyyy")));
+                }
+            }
         }
         return statusMap;
     }
