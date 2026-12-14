@@ -15,7 +15,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -42,7 +41,6 @@ public class ScheduledSyncService {
         this.sync = sync;
     }
 
-    @Scheduled(cron = "${cineone.sync.cron:0 0 2 * * *}", zone = "${cineone.sync.zone:Asia/Ho_Chi_Minh}")
     public List<SyncRunResult> syncAllActive() {
         return syncAllActive(LocalDateTime.now());
     }

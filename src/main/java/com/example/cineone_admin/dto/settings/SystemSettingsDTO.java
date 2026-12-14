@@ -9,7 +9,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class SystemSettingsDTO {
     /**
-     * Chế độ mặc định: đồng bộ 1 lần/ngày vào 02:00 sáng theo lịch cron của ScheduledSyncService.
+     * Chế độ mặc định: đồng bộ 1 lần/ngày vào 02:00 sáng theo lịch cron của LocalSyncScheduler.
      */
     public static final int DAILY_AT_2AM_MODE = 1440;
 

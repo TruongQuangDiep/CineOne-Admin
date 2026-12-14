@@ -9,6 +9,7 @@ import com.example.cineone_admin.service.SystemSettingsService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -23,6 +24,9 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 public class SettingsController {
 
     private final SystemSettingsService systemSettingsService;
+
+    @Value("${cineone.cloud-sync.enabled:false}")
+    private boolean cloudSyncMode;
 
     @GetMapping
     public String settingsPage(Authentication authentication, Model model) {
@@ -39,6 +43,7 @@ public class SettingsController {
             }
         }
 
+        model.addAttribute("cloudSyncMode", cloudSyncMode);
         model.addAttribute("settings", settings);
         model.addAttribute("latestSyncLog", latestSyncLog);
         model.addAttribute("syncNotification", systemSettingsService.getVisibleSyncNotification());

@@ -52,6 +52,9 @@ public class SystemSettingsService {
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
             .enable(SerializationFeature.INDENT_OUTPUT);
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.example.cineone_admin.sync.CloudSettingsStore cloudSettings;
+
     @Value("${cineone.settings.file:data/system-settings.json}")
     private String settingsFilePath;
 
@@ -59,6 +62,9 @@ public class SystemSettingsService {
     private final AtomicReference<SyncNotificationDTO> latestSyncNotification = new AtomicReference<>();
 
     public SystemSettingsDTO getSettings() {
+        if (cloudSettings != null && cloudSettings.enabled()) {
+            return normalize(cloudSettings.load());
+        }
         synchronized (fileLock) {
             Path path = resolveSettingsPath();
             if (!Files.exists(path)) {
@@ -88,6 +94,13 @@ public class SystemSettingsService {
             throw new BusinessException("Email liên hệ không đúng định dạng.");
         }
         int interval = incoming.getSyncIntervalMinutes();
+        if (cloudSettings != null
+                && cloudSettings.enabled()
+                && interval != SystemSettingsDTO.DAILY_AT_2AM_MODE) {
+
+            throw new BusinessException(
+                    "Môi trường online chỉ hỗ trợ đồng bộ hằng ngày lúc 02:00.");
+        }
         if (!ALLOWED_INTERVALS.contains(interval)) {
             throw new BusinessException("Chu kỳ đồng bộ không hợp lệ.");
         }
@@ -104,6 +117,16 @@ public class SystemSettingsService {
     }
 
     public void recordAutoSyncRun(LocalDateTime runAt) {
+        if (cloudSettings != null && cloudSettings.enabled()) {
+            if (runAt != null) {
+                synchronized (fileLock) {
+                    var current = getSettings();
+                    current.setLastAutoSyncAt(runAt.toString());
+                    writeSettingsAtomic(current);
+                }
+            }
+            return;
+        }
         if (runAt == null) {
             return;
         }
@@ -321,6 +344,10 @@ public class SystemSettingsService {
     }
 
     private void writeSettingsAtomic(SystemSettingsDTO dto) {
+        if (cloudSettings != null && cloudSettings.enabled()) {
+            cloudSettings.save(dto);
+            return;
+        }
         Path path = resolveSettingsPath();
         Path parent = path.getParent();
         Path tempFile = null;

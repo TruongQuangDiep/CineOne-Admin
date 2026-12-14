@@ -1,3 +1,18 @@
+function partitionSyncQueue(items) {
+    const jobs = Array.isArray(items) ? items : [];
+
+    return {
+        live: jobs.filter(job =>
+            ['QUEUED', 'STARTING', 'RUNNING'].includes(job.status)
+        ),
+
+        startFailures: jobs.filter(job =>
+            ['FAILED', 'INTERRUPTED'].includes(job.status)
+            && job.logId == null
+        )
+    };
+}
+
 function initSyncHistory() {
     const form = document.getElementById('sync-start-form');
     if (!form) return; 
@@ -287,6 +302,209 @@ function initSyncHistory() {
     document.querySelectorAll('[data-sync-status="PROCESSING"]').forEach(row => watch(row.dataset.syncLog, ''));
 
     // Bắt sự kiện khi bấm nút "Xác nhận đồng bộ"
+    const queuePanel = document.getElementById('sync-queue-panel');
+    let queuePolling = false, queueRefreshAgain = false, queueHasLive = false, queuePollTimer;
+    let startFailureItems = [];
+    let startFailurePage = 0;
+
+    function renderStartFailures(items = startFailureItems) {
+        startFailureItems = items;
+
+        const panel = document.getElementById('sync-start-failures-panel');
+        if (!panel) return;
+
+        const provider = document.getElementById('filter-provider').value;
+        const status = document.getElementById('filter-status').value;
+        const from = document.getElementById('from-date').value;
+        const to = document.getElementById('to-date').value;
+
+        const dateFormat = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Ho_Chi_Minh',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        });
+
+        const timeFormat = new Intl.DateTimeFormat('vi-VN', {
+            timeZone: 'Asia/Ho_Chi_Minh',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23'
+        });
+
+        const rows = items.filter(job => {
+            if (provider && String(job.providerId) !== provider) {
+                return false;
+            }
+
+            if (status && status !== 'FAILED') {
+                return false;
+            }
+
+            const time = job.finishedAt || job.startedAt || job.enqueuedAt;
+
+            if (!Number.isFinite(time)) {
+                return !from && !to;
+            }
+
+            const parts = Object.fromEntries(
+                dateFormat.formatToParts(new Date(time))
+                    .map(part => [part.type, part.value])
+            );
+
+            const date = `${parts.year}-${parts.month}-${parts.day}`;
+
+            return (!from || date >= from) && (!to || date <= to);
+        }).sort((a, b) =>
+            (b.finishedAt || b.startedAt || b.enqueuedAt || 0)
+            - (a.finishedAt || a.startedAt || a.enqueuedAt || 0)
+        );
+
+        panel.hidden = rows.length === 0;
+
+        const pages = Math.max(1, Math.ceil(rows.length / 10));
+
+        startFailurePage = Math.max(
+            0,
+            Math.min(startFailurePage, pages - 1)
+        );
+
+        const body = document.getElementById('sync-start-failures-body');
+        body.replaceChildren();
+
+        const visibleRows = rows.slice(
+            startFailurePage * 10,
+            startFailurePage * 10 + 10
+        );
+
+        for (const job of visibleRows) {
+            const tr = document.createElement('tr');
+            const time = job.finishedAt || job.startedAt || job.enqueuedAt;
+
+            const reason = job.lastErrorCode
+                ? job.lastErrorCode
+                    + (job.lastHttpStatus ? `; HTTP ${job.lastHttpStatus}` : '')
+                : 'Lượt cũ chưa lưu mã lỗi.';
+
+            const values = [
+                Number.isFinite(time)
+                    ? timeFormat.format(new Date(time))
+                    : '-',
+                job.providerName,
+                job.status === 'INTERRUPTED'
+                    ? 'Bị gián đoạn'
+                    : 'Thất bại',
+                reason
+            ];
+
+            for (const value of values) {
+                const td = document.createElement('td');
+                td.textContent = String(value ?? '');
+                tr.appendChild(td);
+            }
+
+            body.appendChild(tr);
+        }
+
+        document.getElementById('sync-start-failures-count').textContent =
+            `${rows.length} yêu cầu; trang ${startFailurePage + 1}/${pages}`;
+
+        document.getElementById('sync-start-failures-prev').disabled =
+            startFailurePage === 0;
+
+        document.getElementById('sync-start-failures-next').disabled =
+            startFailurePage >= pages - 1;
+    }
+
+    document.getElementById('sync-start-failures-prev')
+        ?.addEventListener('click', () => {
+            startFailurePage--;
+            renderStartFailures();
+        });
+
+    document.getElementById('sync-start-failures-next')
+        ?.addEventListener('click', () => {
+            startFailurePage++;
+            renderStartFailures();
+        });
+    async function refreshQueue() {
+        if (!queuePanel) return;
+        if (queuePolling) { queueRefreshAgain = true; return; }
+        clearTimeout(queuePollTimer);
+        queuePolling = true;
+        try {
+            const snapshot = await request(base + '/queue');
+            const { live, startFailures } = partitionSyncQueue(snapshot.items);
+            renderStartFailures(startFailures);
+            const tbody = document.getElementById('sync-queue-body');
+            const queueLabels = {
+                QUEUED: 'Đang chờ', STARTING: 'Đang khởi tạo', RUNNING: 'Đang đồng bộ',
+                SUCCESS: 'Thành công', FAILED: 'Thất bại', INTERRUPTED: 'Bị gián đoạn', SKIPPED: 'Đã bỏ qua'
+            };
+            tbody.replaceChildren();
+            const liveProviders = new Set();
+            for (const job of live) {
+                if (['QUEUED', 'STARTING', 'RUNNING'].includes(job.status)) liveProviders.add(String(job.providerId));
+                const tr = document.createElement('tr');
+
+                const statusText = queueLabels[job.status] || job.status;
+
+                const errorText = job.lastErrorCode
+                    ? ` (${job.lastErrorCode}${
+                        job.lastHttpStatus
+                            ? '; HTTP ' + job.lastHttpStatus
+                            : ''
+                    })`
+                    : '';
+
+                for (const value of [
+                    job.providerName,
+                    statusText + errorText,
+                    job.position || '-'
+                ]) {
+                    const td = document.createElement('td');
+                    td.textContent = String(value);
+                    tr.appendChild(td);
+                }
+                tbody.appendChild(tr);
+                if (job.status === 'RUNNING' && job.logId) {
+                    activeId = String(job.logId); sessionStorage.setItem(key, activeId);
+                    if (job.startedAt) sessionStorage.setItem(key + ':start-time', String(job.startedAt));
+                    watch(activeId, job.providerName);
+                }
+            }
+            if (!live.length) {
+                const tr = document.createElement('tr'); const td = document.createElement('td');
+                td.colSpan = 3; td.textContent = 'Chưa có yêu cầu trong hàng đợi.'; tr.appendChild(td); tbody.appendChild(tr);
+            }
+            for (const option of selection.options) {
+                if (!option.value) continue;
+                option.dataset.initialBusy ??= String(option.disabled);
+                option.disabled = liveProviders.has(option.value) || option.dataset.initialBusy === 'true';
+            }
+            queueHasLive = liveProviders.size > 0;
+            document.getElementById('sync-queue-error').textContent = '';
+        } catch (error) {
+            document.getElementById('sync-queue-error').textContent = error.message;
+        } finally {
+            queuePolling = false;
+            if (queueRefreshAgain) { queueRefreshAgain = false; refreshQueue(); }
+            else if (queueHasLive && document.visibilityState !== 'hidden') queuePollTimer = setTimeout(refreshQueue, 5000);
+        }
+    }
+    if (queuePanel) {
+        refreshQueue();
+        document.getElementById('sync-queue-refresh').addEventListener('click', refreshQueue);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') clearTimeout(queuePollTimer);
+            else refreshQueue();
+        });
+    }
+
     form.addEventListener('submit', async event => {
         event.preventDefault();
         if (submit.disabled) return;
@@ -298,7 +516,27 @@ function initSyncHistory() {
         const selectedProviderName = selectedOption?.text?.replace(/ — Đang đồng bộ$/, '') || '';
 
         try {
-            const log = await request(form.action, { method: 'POST', body: new FormData(form) });
+            const data = new FormData(form);
+            const pendingKey = key + ':request:' + selectedProviderId;
+            if (queuePanel) {
+                let clientKey = sessionStorage.getItem(pendingKey);
+                if (!clientKey) { clientKey = crypto.randomUUID(); sessionStorage.setItem(pendingKey, clientKey); }
+                data.set('requestKey', clientKey);
+            }
+            const log = await request(form.action, { method: 'POST', body: data });
+            if (log.queueId) {
+                sessionStorage.removeItem(pendingKey);
+                queueHasLive = ['QUEUED', 'STARTING', 'RUNNING'].includes(log.status);
+                selection.value = '';
+                bootstrap.Modal.getInstance(document.getElementById('sync-start-modal'))?.hide();
+                const queueNotice = document.getElementById('sync-queue-notice');
+                queueNotice.textContent = log.duplicate ? (['QUEUED', 'STARTING', 'RUNNING'].includes(log.status)
+                    ? 'Hãng này đã có trong hàng đợi hoặc đang chạy.' : 'Yêu cầu này đã kết thúc. Xem kết quả trong danh sách.')
+                    : 'Đã tiếp nhận yêu cầu. Bạn có thể đóng trang, hệ thống sẽ tiếp tục đồng bộ.';
+                queueNotice.classList.remove('d-none');
+                await refreshQueue();
+                return;
+            }
             activeId = String(log.id);
             sessionStorage.setItem(key, activeId);
             if (selectedOption) {
