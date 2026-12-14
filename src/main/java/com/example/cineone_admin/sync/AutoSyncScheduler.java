@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 /**
  * Bộ lập lịch đồng bộ tự động theo chu kỳ đọc cấu hình từ trang Cài đặt hệ thống (/settings).
@@ -17,6 +18,11 @@ import org.springframework.stereotype.Component;
  * đồng bộ thủ công riêng lẻ của từng nhà cung cấp.
  */
 @Component
+@ConditionalOnProperty(
+    name = "cineone.sync.java-scheduler-enabled",
+    havingValue = "true",
+    matchIfMissing = true
+)
 public class AutoSyncScheduler {
 
     private static final Logger LOG = LoggerFactory.getLogger(AutoSyncScheduler.class);
@@ -42,7 +48,7 @@ public class AutoSyncScheduler {
         if (!settings.isAutoSyncEnabled()) {
             return;
         }
-        // Chế độ hằng ngày lúc 02:00 sáng được đảm nhiệm bởi ScheduledSyncService (@Scheduled cron 0 0 2 * * *)
+        // Chế độ hằng ngày lúc 02:00 sáng được đảm nhiệm bởi LocalSyncScheduler.
         if (settings.getSyncIntervalMinutes() == SystemSettingsDTO.DAILY_AT_2AM_MODE) {
             return;
         }

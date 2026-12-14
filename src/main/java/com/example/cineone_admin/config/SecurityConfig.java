@@ -28,6 +28,34 @@ public class SecurityConfig {
     }
 
     @Bean
+    @org.springframework.core.annotation.Order(1)
+    public SecurityFilterChain internalSyncChain(
+            HttpSecurity http,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${cineone.cloud-sync.secret:}") String secret,
+            @org.springframework.beans.factory.annotation.Value(
+                    "${cineone.cloud-sync.enabled:false}") boolean enabled)
+            throws Exception {
+
+        return http
+                .securityMatcher("/api/internal/sync/**")
+                .csrf(csrf -> csrf.disable())
+                .requestCache(cache -> cache.disable())
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(
+                                org.springframework.security.config.http
+                                        .SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(auth ->
+                        auth.anyRequest()
+                                .hasAuthority("SYNC_INTERNAL"))
+                .addFilterBefore(
+                        new com.example.cineone_admin.security
+                                .InternalSyncFilter(secret, enabled),
+                        UsernamePasswordAuthenticationFilter.class)
+                .build();
+    }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
             // 1. Tắt CSRF cho toàn bộ REST API
@@ -35,6 +63,7 @@ public class SecurityConfig {
             
             // 2. Phân quyền endpoint
             .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/api/v1/auth/phone/**").authenticated()
                 // Endpoint REST API công khai (payOS Webhook gọi từ ngoài vào bắt buộc phải mở permitAll)
                 .requestMatchers("/api/v1/auth/**", "/api/v1/ai/**", "/error").permitAll()
                 .requestMatchers("/api/v1/payments/webhook").permitAll()
