@@ -14,10 +14,13 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -49,79 +52,91 @@ class AuthApiControllerPhoneOtpTests {
 
     @Test
     void sendPhoneOtp_Returns400_WhenPhoneIsBlank() throws Exception {
-        mockMvc.perform(post("/api/v1/auth/phone/send-otp")
+        when(userRepository.findById(1L)).thenReturn(Optional.of(activeUser()));
+
+        mockMvc.perform(authenticatedPost("/api/v1/auth/phone/send-otp")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"phone": "   "}
                                 """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.success").value(false));
+                .andExpect(status().isBadRequest());
 
         verifyNoInteractions(twilioVerifyService);
     }
 
     @Test
     void sendPhoneOtp_Returns200_WhenTwilioSucceeds() throws Exception {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(activeUser()));
         when(twilioVerifyService.sendSmsOtp("0911223344")).thenReturn(true);
 
-        mockMvc.perform(post("/api/v1/auth/phone/send-otp")
+        mockMvc.perform(authenticatedPost("/api/v1/auth/phone/send-otp")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"phone": "0911223344"}
+                                {"phone": "+84 911 223 344"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
     }
 
     @Test
-    void sendPhoneOtp_Returns500_WhenTwilioFails() throws Exception {
+    void sendPhoneOtp_Returns502_WhenTwilioFails() throws Exception {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(activeUser()));
         when(twilioVerifyService.sendSmsOtp("0911223344")).thenReturn(false);
 
-        mockMvc.perform(post("/api/v1/auth/phone/send-otp")
+        mockMvc.perform(authenticatedPost("/api/v1/auth/phone/send-otp")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"phone": "0911223344"}
                                 """))
-                .andExpect(status().isInternalServerError())
-                .andExpect(jsonPath("$.success").value(false));
+                .andExpect(status().isBadGateway());
     }
 
     @Test
     void verifyPhoneOtp_Returns400_WhenOtpIsInvalid() throws Exception {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(activeUser()));
         when(twilioVerifyService.checkSmsOtp("0911223344", "000000")).thenReturn(false);
 
-        mockMvc.perform(post("/api/v1/auth/phone/verify-otp")
+        mockMvc.perform(authenticatedPost("/api/v1/auth/phone/verify-otp")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"phone": "0911223344", "otp": "000000", "email": "user@cineone.vn"}
                                 """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.success").value(false));
+                .andExpect(status().isBadRequest());
 
-        verify(userRepository, never()).save(any());
+        verify(userRepository, never()).saveAndFlush(any());
     }
 
     @Test
     void verifyPhoneOtp_UpdatesUserPhoneVerified_WhenOtpIsValid() throws Exception {
-        User user = new User();
-        user.setUserId(1L);
-        user.setEmail("user@cineone.vn");
-        user.setPhoneVerified(false);
+        User user = activeUser();
 
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
         when(twilioVerifyService.checkSmsOtp("0911223344", "123456")).thenReturn(true);
-        when(userRepository.findByEmail("user@cineone.vn")).thenReturn(Optional.of(user));
 
-        mockMvc.perform(post("/api/v1/auth/phone/verify-otp")
+        mockMvc.perform(authenticatedPost("/api/v1/auth/phone/verify-otp")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"phone": "0911223344", "otp": "123456", "email": "user@cineone.vn"}
+                                {"phone": "0911223344", "otp": "123456", "email": "another@cineone.vn"}
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true));
 
         assertEquals("0911223344", user.getPhone());
         assertTrue(Boolean.TRUE.equals(user.getPhoneVerified()));
-        verify(userRepository, times(1)).save(user);
+        verify(userRepository, times(1)).saveAndFlush(user);
+        verify(userRepository, never()).findByEmail(any());
+    }
+
+    @Test
+    void sendPhoneOtp_Returns401_WhenUnauthenticated() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/phone/send-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"phone": "0911223344"}
+                                """))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(twilioVerifyService);
     }
 
     @Test
@@ -149,5 +164,20 @@ class AuthApiControllerPhoneOtpTests {
 
         assertTrue(Boolean.TRUE.equals(user.getEmailVerified()));
         verify(userRepository, times(1)).save(user);
+    }
+
+    private MockHttpServletRequestBuilder authenticatedPost(String path) {
+        UsernamePasswordAuthenticationToken authentication =
+                new UsernamePasswordAuthenticationToken("1", null, List.of());
+        return post(path).principal(authentication);
+    }
+
+    private User activeUser() {
+        User user = new User();
+        user.setUserId(1L);
+        user.setEmail("user@cineone.vn");
+        user.setStatus("ACTIVE");
+        user.setPhoneVerified(false);
+        return user;
     }
 }

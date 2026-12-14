@@ -19,6 +19,7 @@ public final class MockCinemaAdapter implements CinemaSyncAdapter {
     private final boolean json;
     private final MockSourceReader reader;
     private final Clock clock;
+    private final MockShowtimeCalendar calendar = new MockShowtimeCalendar();
 
     public MockCinemaAdapter(String code, String name, boolean json, MockSourceReader reader, Clock clock) {
         this.code = Objects.requireNonNull(code);
@@ -135,11 +136,16 @@ public final class MockCinemaAdapter implements CinemaSyncAdapter {
                             new ProviderReferenceDTO("TMDB", MOVIE, movieId), ref(ROOM, room.externalId()),
                             start, start.plusMinutes(duration), decimal(row, "base_price"),
                             ShowtimeStatus.valueOf(status(row, "OPEN")));
-                    if (request.fromDate() == null || (!start.toLocalDate().isBefore(request.fromDate())
-                            && !start.toLocalDate().isAfter(request.toDate()))) shows.add(show);
+                    shows.add(show);
                 } catch (IllegalArgumentException | DateTimeException ex) { errors.add(error(SHOWTIME, row, ex)); }
             }
             unique(sourceIds, "showtimes.external_id");
+            shows = calendar.expand(
+                    shows,
+                    referenceDate,
+                    request.fromDate(),
+                    request.toDate()
+            );
         }
         if (scope.contains(FNB_ITEM)) {
             List<String> sourceIds = new ArrayList<>();

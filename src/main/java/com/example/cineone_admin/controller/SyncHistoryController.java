@@ -25,6 +25,7 @@ public class SyncHistoryController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate,
             @RequestParam(defaultValue = "0") int page, Model model) {
+        model.addAttribute("cloudQueueMode",manual.cloudQueueEnabled());
         model.addAttribute("logs", history.search(providerId, status, fromDate, toDate, page));
         model.addAttribute("providers", history.options());
         model.addAttribute("providerId", providerId); model.addAttribute("status", status);
@@ -34,8 +35,18 @@ public class SyncHistoryController {
 
     @PostMapping(value = "/start", produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
-    public ResponseEntity<Map<String, Long>> start(@RequestParam Long providerId) {
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(Map.of("id", manual.start(providerId)));
+    public ResponseEntity<Map<String,Object>> start(@RequestParam Long providerId,
+            @RequestParam(required=false) String requestKey) {
+        Map<String,Object> result=manual.cloudQueueEnabled()
+                ? manual.enqueue(providerId,requestKey)
+                : Map.of("id",manual.start(providerId));
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(result);
+    }
+
+    @GetMapping(value="/queue",produces=MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public ResponseEntity<Map<String,Object>> queue() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(manual.queueSnapshot());
     }
 
     @GetMapping(value = "/{id}", produces = MediaType.APPLICATION_JSON_VALUE)

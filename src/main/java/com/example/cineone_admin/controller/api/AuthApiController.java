@@ -7,17 +7,22 @@ import com.example.cineone_admin.repository.UserRepository;
 import com.example.cineone_admin.service.AuthService;
 import com.example.cineone_admin.service.OtpService;
 import com.example.cineone_admin.service.TwilioVerifyService;
+import com.example.cineone_admin.util.VietnamPhoneUtil;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import com.example.cineone_admin.security.JwtTokenProvider;
 import java.util.HashMap;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -169,63 +174,150 @@ public class AuthApiController {
     }
 
     @PostMapping("/phone/send-otp")
-    public ResponseEntity<Map<String, Object>> sendPhoneOtp(@RequestBody Map<String, String> request) {
-        String phone = request.get("phone");
-        if (phone == null || phone.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "status", 400,
-                    "success", false,
-                    "message", "Số điện thoại không được để trống"
-            ));
+    public ResponseEntity<Map<String, Object>> sendPhoneOtp(
+            @RequestBody Map<String, String> request,
+            Authentication authentication) {
+
+        User user = requirePhoneOtpUser(authentication);
+        String phone = normalizeVietnamPhone(request.get("phone"));
+
+        rejectPhoneOwnedByAnotherUser(phone, user.getUserId());
+
+        boolean sent = twilioVerifyService.sendSmsOtp(phone);
+
+        if (!sent) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Không thể gửi SMS OTP. Vui lòng thử lại sau."
+            );
         }
-        boolean sent = twilioVerifyService.sendSmsOtp(phone.trim());
-        if (sent) {
-            return ResponseEntity.ok(Map.of(
-                    "status", 200,
-                    "success", true,
-                    "message", "Mã xác thực OTP đã được gửi đến số điện thoại của bạn"
-            ));
-        } else {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(
-                    "status", 500,
-                    "success", false,
-                    "message", "Không thể gửi SMS OTP. Vui lòng kiểm tra lại số điện thoại hoặc thử lại sau"
-            ));
-        }
+
+        return ResponseEntity.ok(Map.of(
+                "status", 200,
+                "success", true,
+                "message", "Mã OTP đã được gửi đến số điện thoại của bạn."
+        ));
     }
 
     @PostMapping("/phone/verify-otp")
-    public ResponseEntity<Map<String, Object>> verifyPhoneOtp(@RequestBody Map<String, String> request) {
-        String phone = request.get("phone");
+    public ResponseEntity<Map<String, Object>> verifyPhoneOtp(
+            @RequestBody Map<String, String> request,
+            Authentication authentication) {
+
+        User user = requirePhoneOtpUser(authentication);
+        String phone = normalizeVietnamPhone(request.get("phone"));
         String otp = request.get("otp");
-        String email = request.get("email"); // Email tài khoản đang đăng nhập
-        if (phone == null || phone.isBlank() || otp == null || otp.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "status", 400,
-                    "success", false,
-                    "message", "Vui lòng nhập đầy đủ số điện thoại và mã OTP"
-            ));
+
+        if (otp == null || !otp.trim().matches("\\d{6}")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Vui lòng nhập mã OTP gồm 6 chữ số."
+            );
         }
-        boolean isValid = twilioVerifyService.checkSmsOtp(phone.trim(), otp.trim());
-        if (!isValid) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "status", 400,
-                    "success", false,
-                    "message", "Mã OTP không chính xác hoặc đã hết hạn"
-            ));
+
+        rejectPhoneOwnedByAnotherUser(phone, user.getUserId());
+
+        boolean valid = twilioVerifyService.checkSmsOtp(phone, otp.trim());
+
+        if (!valid) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Không xác thực được mã OTP. Vui lòng kiểm tra mã hoặc thử lại."
+            );
         }
-        // Cập nhật số điện thoại và phone_verified = true cho tài khoản
-        if (email != null && !email.isBlank()) {
-            userRepository.findByEmail(email.trim()).ifPresent(user -> {
-                user.setPhone(phone.trim());
-                user.setPhoneVerified(true);
-                userRepository.save(user);
-            });
+
+        user.setPhone(phone);
+        user.setPhoneVerified(true);
+
+        try {
+            userRepository.saveAndFlush(user);
+        } catch (DataIntegrityViolationException ex) {
+            if (userRepository.existsByPhoneInAndUserIdNot(
+                    phoneVariants(phone), user.getUserId())) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Số điện thoại đã được sử dụng bởi tài khoản khác."
+                );
+            }
+
+            throw new ResponseStatusException(
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Không thể lưu kết quả xác thực. Vui lòng thử lại."
+            );
         }
+
         return ResponseEntity.ok(Map.of(
                 "status", 200,
                 "success", true,
                 "message", "Xác thực số điện thoại thành công!"
         ));
+    }
+
+    private User requirePhoneOtpUser(Authentication authentication) {
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getPrincipal())) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Vui lòng đăng nhập để xác thực số điện thoại."
+            );
+        }
+
+        String principal = authentication.getName();
+        Optional<User> user;
+
+        try {
+            user = userRepository.findById(Long.parseLong(principal));
+        } catch (NumberFormatException ex) {
+            user = userRepository.findByEmail(principal);
+        }
+
+        User currentUser = user.orElseThrow(() ->
+                new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED,
+                        "Không tìm thấy tài khoản đang đăng nhập."
+                )
+        );
+
+        if (!"ACTIVE".equalsIgnoreCase(currentUser.getStatus())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Tài khoản hiện không được phép thực hiện thao tác này."
+            );
+        }
+
+        return currentUser;
+    }
+
+    private String normalizeVietnamPhone(String rawPhone) {
+        if (rawPhone == null || rawPhone.isBlank()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Vui lòng nhập số điện thoại."
+            );
+        }
+
+        try {
+            return VietnamPhoneUtil.normalize(rawPhone);
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage());
+        }
+    }
+
+    private List<String> phoneVariants(String localPhone) {
+        return VietnamPhoneUtil.variants(localPhone);
+    }
+
+    private void rejectPhoneOwnedByAnotherUser(String phone, Long userId) {
+        if (userRepository.existsByPhoneInAndUserIdNot(
+                phoneVariants(phone), userId)) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Số điện thoại đã được sử dụng bởi tài khoản khác."
+            );
+        }
     }
 }

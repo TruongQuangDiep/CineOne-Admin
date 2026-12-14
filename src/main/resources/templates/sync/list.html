@@ -26,6 +26,21 @@
         </button>
     </div>
     <div id="sync-feedback" class="alert alert-info d-none" role="status" aria-live="polite"></div>
+    <div th:if="${cloudQueueMode}" id="sync-queue-panel" class="card border-0 shadow-sm mb-4">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center">
+            <strong>Hàng đợi đồng bộ</strong>
+            <button id="sync-queue-refresh" type="button" class="btn btn-sm btn-outline-secondary">Làm mới</button>
+        </div>
+        <div class="card-body">
+            <p class="text-muted small">Mỗi lần chạy một hãng. Bạn có thể đóng trang sau khi yêu cầu đã được xác nhận.</p>
+            <div id="sync-queue-notice" class="alert alert-success d-none" role="status"></div>
+            <div id="sync-queue-error" class="small text-danger" role="status"></div>
+            <div class="table-responsive"><table class="table table-sm mb-0">
+                <thead><tr><th>Hãng</th><th>Trạng thái</th><th>Vị trí chờ</th></tr></thead>
+                <tbody id="sync-queue-body"></tbody>
+            </table></div>
+        </div>
+    </div>
     <div class="card border-0 shadow-sm p-3 mb-4">
         <form th:action="@{/sync-logs}" method="get" class="row g-3 align-items-end" id="sync-filter">
             <div class="col-md-3"><label for="filter-provider" class="form-label">Nhà cung cấp</label>
@@ -74,6 +89,49 @@
                 <li class="page-item disabled"><span class="page-link" th:text="|${logs.number + 1} / ${logs.totalPages}|"></span></li>
                 <li class="page-item" th:classappend="${logs.last ? 'disabled' : ''}"><a class="page-link" th:href="@{/sync-logs(providerId=${providerId},status=${status},fromDate=${fromDate},toDate=${toDate},page=${logs.number + 1})}">Sau</a></li>
             </ul></nav>
+        </div>
+    </div>
+    <div th:if="${cloudQueueMode}"
+         id="sync-start-failures-panel"
+         class="card border-0 shadow-sm mt-4"
+         hidden>
+
+        <div class="card-header bg-white">
+            <strong>Yêu cầu không khởi chạy được gần đây</strong>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table table-sm mb-0">
+                <thead>
+                <tr>
+                    <th>Thời điểm kết thúc</th>
+                    <th>Hãng</th>
+                    <th>Trạng thái</th>
+                    <th>Lý do</th>
+                </tr>
+                </thead>
+
+                <tbody id="sync-start-failures-body"></tbody>
+            </table>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center p-3">
+            <small id="sync-start-failures-count"
+                   class="text-muted"></small>
+
+            <div class="d-flex gap-2">
+                <button id="sync-start-failures-prev"
+                        type="button"
+                        class="btn btn-sm btn-outline-secondary">
+                    Trước
+                </button>
+
+                <button id="sync-start-failures-next"
+                        type="button"
+                        class="btn btn-sm btn-outline-secondary">
+                    Sau
+                </button>
+            </div>
         </div>
     </div>
     <div class="modal fade" id="sync-start-modal" tabindex="-1" aria-labelledby="sync-start-title" aria-hidden="true">

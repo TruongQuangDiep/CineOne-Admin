@@ -1,26 +1,47 @@
 package com.example.cineone_admin.service;
 
+import com.example.cineone_admin.dto.auth.RegisterRequest;
+import com.example.cineone_admin.entity.MembershipTier;
 import com.example.cineone_admin.entity.User;
 import com.example.cineone_admin.enums.UserStatus;
+import com.example.cineone_admin.repository.MembershipTierRepository;
 import com.example.cineone_admin.repository.UserRepository;
+import com.example.cineone_admin.security.JwtTokenProvider;
+import com.example.cineone_admin.service.OtpService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceTests {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private MembershipTierRepository membershipTierRepository;
+
+    @Mock
+    private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private JwtTokenProvider jwtTokenProvider;
+
+    @Mock
+    private OtpService otpService;
 
     @InjectMocks
     private AuthService authService;
@@ -120,5 +141,26 @@ class AuthServiceTests {
         var userDetails = authService.loadUserByUsername("typo@cineone.vn");
 
         assertFalse(userDetails.isEnabled());
+    }
+
+    @Test
+    @DisplayName("Đăng ký lưu số điện thoại theo định dạng 0xxxxxxxxx")
+    void shouldNormalizePhoneBeforeCheckingAndSavingRegistration() {
+        RegisterRequest request = new RegisterRequest();
+        request.setEmail("new@cineone.vn");
+        request.setPassword("Strong1!");
+        request.setFullName("New User");
+        request.setPhone("+84 911 223 344");
+
+        when(userRepository.existsByEmail("new@cineone.vn")).thenReturn(false);
+        when(membershipTierRepository.findById(1L)).thenReturn(Optional.of(new MembershipTier()));
+        when(passwordEncoder.encode("Strong1!")).thenReturn("encoded");
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        Map<String, Object> response = authService.registerMobile(request);
+
+        assertEquals(200, response.get("status"));
+        verify(userRepository).existsByPhoneIn(List.of("0911223344", "+84911223344", "84911223344"));
+        verify(userRepository).save(argThat(user -> "0911223344".equals(user.getPhone())));
     }
 }

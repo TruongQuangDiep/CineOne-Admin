@@ -41,6 +41,7 @@ class SyncHistoryControllerIntegrationTests {
     @Autowired SyncHistoryService history;
     @Autowired ManualSyncService manual;
     @Autowired SyncStartupRecovery startupRecovery;
+    @Autowired CloudSyncRuntime runtime;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean CinemaSyncService sync;
     @MockitoBean(name = "manualSyncExecutor") ThreadPoolTaskExecutor executor;
@@ -49,6 +50,7 @@ class SyncHistoryControllerIntegrationTests {
     List<Runnable> tasks;
 
     @BeforeEach void setup() {
+        for (var log : logs.findAll()) runtime.discard(log.getSyncLogId());
         logs.deleteAll(); providers.deleteAll();
         mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
         active = provider("CGV", "CGV", "ACTIVE");
@@ -155,12 +157,17 @@ class SyncHistoryControllerIntegrationTests {
         assertEquals(0, logs.count());
     }
 
+    @Test void hidesInternalSyncApiWhenCloudModeIsDisabled() throws Exception {
+        mvc.perform(get("/api/internal/sync/plan").with(anonymous()))
+                .andExpect(status().isNotFound());
+    }
+
     @Test void workerAndQueueFailuresNeverClaimSuccess() {
         Long id = manual.start(active.getProviderId());
         when(sync.syncStarted(anyString(), any(), anyLong())).thenThrow(new IllegalStateException("secret-path"));
         tasks.getFirst().run();
         assertEquals("FAILED", history.get(id).status());
-        assertNull(history.get(id).success());
+        assertEquals(0, history.get(id).success());
         assertFalse(history.get(id).detail().contains("secret-path"));
         doThrow(new org.springframework.core.task.TaskRejectedException("full")).when(executor).execute(any(Runnable.class));
         assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> manual.start(active.getProviderId()));

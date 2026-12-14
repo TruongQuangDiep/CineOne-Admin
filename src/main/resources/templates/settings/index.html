@@ -110,14 +110,31 @@
                                 <label class="form-label fw-semibold mb-sm-0" for="syncIntervalMinutes">Chu kỳ đồng bộ</label>
                             </div>
                             <div class="col-sm-7">
-                                <select id="syncIntervalMinutes" class="form-select" th:field="*{syncIntervalMinutes}">
-                                    <option value="1440">Hằng ngày lúc 02:00 (Mặc định)</option>
-                                    <option value="15">Mỗi 15 phút</option>
-                                    <option value="30">Mỗi 30 phút</option>
-                                    <option value="60">Mỗi 1 giờ</option>
-                                    <option value="120">Mỗi 2 giờ</option>
-                                    <option value="360">Mỗi 6 giờ</option>
+                                <select id="syncIntervalMinutes"
+                                        class="form-select"
+                                        th:field="*{syncIntervalMinutes}">
+                                    <option value="1440">
+                                        Hằng ngày lúc 02:00
+                                    </option>
+                                    <option th:if="${!cloudSyncMode}" value="15">
+                                        Mỗi 15 phút
+                                    </option>
+                                    <option th:if="${!cloudSyncMode}" value="30">
+                                        Mỗi 30 phút
+                                    </option>
+                                    <option th:if="${!cloudSyncMode}" value="60">
+                                        Mỗi 1 giờ
+                                    </option>
+                                    <option th:if="${!cloudSyncMode}" value="120">
+                                        Mỗi 2 giờ
+                                    </option>
+                                    <option th:if="${!cloudSyncMode}" value="360">
+                                        Mỗi 6 giờ
+                                    </option>
                                 </select>
+                                <small th:if="${cloudSyncMode}" class="text-muted">
+                                    Online: đồng bộ hằng ngày lúc 02:00, giờ Việt Nam.
+                                </small>
                             </div>
                         </div>
 

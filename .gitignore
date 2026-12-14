@@ -32,10 +32,22 @@ build/
 ### VS Code ###
 .vscode/
 cay.txt
-.env
 
+### OS Files ###
 .DS_Store
 Thumbs.db
-src/main/resources/firebase-service-account.json
+
+### Sensitive Configuration ###
 .env
+.env.*
+!.env.example
+firebase-service-account.json
 /data/system-settings.json
+
+.env.cloudflare.json
+
+.wrangler/
+.dev.vars
+.dev.vars.*
+*.jks
+*.keystore

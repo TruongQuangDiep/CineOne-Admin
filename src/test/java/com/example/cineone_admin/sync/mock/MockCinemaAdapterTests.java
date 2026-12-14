@@ -30,8 +30,14 @@ class MockCinemaAdapterTests {
     private SyncRequestDTO request(Set<ProviderEntityType> scope) { return new SyncRequestDTO(scope, SyncMode.FULL, null, null, null); }
 
     @ParameterizedTest
-    @CsvSource({"CGV,86,516,8,8", "BETA,22,134,34,10", "MEGAGS,2,12,17,10",
-            "GALAXY,31,186,37,10", "LOTTE,43,258,38,10", "CINESTAR,10,60,37,10"})
+    @CsvSource({
+            "CGV,86,516,56,8",
+            "BETA,22,134,149,10",
+            "MEGAGS,2,12,50,10",
+            "GALAXY,31,186,118,10",
+            "LOTTE,43,258,139,10",
+            "CINESTAR,10,60,164,10"
+    })
     void readsAllSourcesAndPreservesReferences(String code, int cinemas, int rooms, int shows, int foodPerCinema) {
         var result = adapter(code).sync(request(ALL));
         assertTrue(result.isSuccessful(), result.errors().toString());
@@ -149,7 +155,7 @@ class MockCinemaAdapterTests {
         var adapter = copied("CGV");
         edit("cgv/showtimes.json", s -> s.replaceFirst("09:30", "25:00"));
         var result = adapter.sync(request(Set.of(SHOWTIME)));
-        assertEquals(7, result.successCount()); assertEquals(1, result.failureCount());
+        assertEquals(49, result.successCount()); assertEquals(1, result.failureCount());
         assertEquals(SHOWTIME, result.errors().getFirst().entityType());
         assertNotNull(result.errors().getFirst().externalId());
         assertTrue(result.data().showtimes().stream().noneMatch(s ->

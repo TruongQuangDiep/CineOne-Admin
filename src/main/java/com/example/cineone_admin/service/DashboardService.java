@@ -13,10 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @Transactional(readOnly = true)
@@ -65,23 +66,33 @@ public class DashboardService {
         List<String> revenueDates = new ArrayList<>();
         List<BigDecimal> revenueValues = new ArrayList<>();
         LocalDate today = LocalDate.now();
+        LocalDate firstDay = today.minusDays(6);
         DateTimeFormatter dayFormatter = DateTimeFormatter.ofPattern("dd/MM");
+        Map<LocalDate, BigDecimal> revenueByDate = new HashMap<>();
+
+        List<Object[]> revenueRows = em.createQuery(
+                "SELECT FUNCTION('YEAR', b.createdAt), FUNCTION('MONTH', b.createdAt), FUNCTION('DAY', b.createdAt), COALESCE(SUM(b.totalAmount), 0) " +
+                "FROM Booking b " +
+                "WHERE b.status IN (CONFIRMED, COMPLETED) " +
+                "AND b.createdAt >= :start AND b.createdAt < :end " +
+                "GROUP BY FUNCTION('YEAR', b.createdAt), FUNCTION('MONTH', b.createdAt), FUNCTION('DAY', b.createdAt)",
+                Object[].class)
+                .setParameter("start", firstDay.atStartOfDay())
+                .setParameter("end", today.plusDays(1).atStartOfDay())
+                .getResultList();
+
+        for (Object[] row : revenueRows) {
+            int year = ((Number) row[0]).intValue();
+            int month = ((Number) row[1]).intValue();
+            int day = ((Number) row[2]).intValue();
+            BigDecimal amount = row[3] instanceof BigDecimal value ? value : BigDecimal.valueOf(((Number) row[3]).doubleValue());
+            revenueByDate.put(LocalDate.of(year, month, day), amount);
+        }
 
         for (int i = 6; i >= 0; i--) {
             LocalDate targetDate = today.minusDays(i);
             revenueDates.add(targetDate.format(dayFormatter));
-
-            LocalDateTime startOfDay = targetDate.atStartOfDay();
-            LocalDateTime endOfDay = targetDate.atTime(LocalTime.MAX);
-
-            BigDecimal dayRev = em.createQuery(
-                    "SELECT COALESCE(SUM(b.totalAmount), 0) FROM Booking b " +
-                    "WHERE b.status IN (CONFIRMED, COMPLETED) AND b.createdAt >= :start AND b.createdAt <= :end", BigDecimal.class)
-                    .setParameter("start", startOfDay)
-                    .setParameter("end", endOfDay)
-                    .getSingleResult();
-
-            revenueValues.add(dayRev != null ? dayRev : BigDecimal.ZERO);
+            revenueValues.add(revenueByDate.getOrDefault(targetDate, BigDecimal.ZERO));
         }
 
         long allActiveSeats = getSingleCount("SELECT COUNT(s) FROM Seat s WHERE s.status = :status", SeatStatus.ACTIVE);
@@ -95,10 +106,22 @@ public class DashboardService {
         List<OccupancyByCinemaDTO> occupancyByCinemas = new ArrayList<>();
         List<Cinema> cinemas = em.createQuery("SELECT c FROM Cinema c JOIN FETCH c.brand WHERE c.status = 'ACTIVE'", Cinema.class).getResultList();
 
+        Map<Long, Long> roomsByCinema = countMap(em.createQuery(
+                "SELECT r.cinema.cinemaId, COUNT(r) FROM Room r GROUP BY r.cinema.cinemaId",
+                Object[].class).getResultList());
+        Map<Long, Long> seatsByCinema = countMap(em.createQuery(
+                "SELECT s.room.cinema.cinemaId, COUNT(s) FROM Seat s WHERE s.status = :status GROUP BY s.room.cinema.cinemaId",
+                Object[].class)
+                .setParameter("status", SeatStatus.ACTIVE)
+                .getResultList());
+        Map<Long, Long> bookedByCinema = countMap(em.createQuery(
+                "SELECT bs.seat.room.cinema.cinemaId, COUNT(bs) FROM BookingSeat bs WHERE bs.booking.status IN (CONFIRMED, COMPLETED) GROUP BY bs.seat.room.cinema.cinemaId",
+                Object[].class).getResultList());
+
         for (Cinema c : cinemas) {
-            long totalRooms = getSingleCount("SELECT COUNT(r) FROM Room r WHERE r.cinema.cinemaId = " + c.getCinemaId());
-            long cinemaSeats = getSingleCount("SELECT COUNT(s) FROM Seat s WHERE s.room.cinema.cinemaId = " + c.getCinemaId() + " AND s.status = 'ACTIVE'");
-            long cinemaBooked = getSingleCount("SELECT COUNT(bs) FROM BookingSeat bs WHERE bs.seat.room.cinema.cinemaId = " + c.getCinemaId() + " AND bs.booking.status IN (CONFIRMED, COMPLETED)");
+            long totalRooms = roomsByCinema.getOrDefault(c.getCinemaId(), 0L);
+            long cinemaSeats = seatsByCinema.getOrDefault(c.getCinemaId(), 0L);
+            long cinemaBooked = bookedByCinema.getOrDefault(c.getCinemaId(), 0L);
 
             double rate = (cinemaSeats > 0) ? Math.round(((double) cinemaBooked / cinemaSeats * 100.0) * 10.0) / 10.0 : 0.0;
             String brandName = (c.getBrand() != null) ? c.getBrand().getName() : "";
@@ -123,11 +146,24 @@ public class DashboardService {
 
         DateTimeFormatter timeFormatter = DateTimeFormatter.ofPattern("HH:mm dd/MM");
 
+        List<Object[]> syncRows = em.createQuery(
+                "SELECT l.provider.providerId, COUNT(l), " +
+                "COALESCE(SUM(CASE WHEN l.status = 'SUCCESS' THEN 1 ELSE 0 END), 0), " +
+                "COALESCE(SUM(CASE WHEN l.status = 'FAILED' THEN 1 ELSE 0 END), 0), " +
+                "MAX(l.createdAt) " +
+                "FROM ProviderSyncLog l GROUP BY l.provider.providerId",
+                Object[].class).getResultList();
+        Map<Long, Object[]> syncByProvider = new HashMap<>();
+        for (Object[] row : syncRows) {
+            syncByProvider.put(((Number) row[0]).longValue(), row);
+        }
+
         for (DataProvider p : providers) {
             Long pid = p.getProviderId();
-            long totalSync = getSingleCount("SELECT COUNT(l) FROM ProviderSyncLog l WHERE l.provider.providerId = " + pid);
-            long successCount = getSingleCount("SELECT COUNT(l) FROM ProviderSyncLog l WHERE l.provider.providerId = " + pid + " AND l.status = 'SUCCESS'");
-            long failedCount = getSingleCount("SELECT COUNT(l) FROM ProviderSyncLog l WHERE l.provider.providerId = " + pid + " AND l.status = 'FAILED'");
+            Object[] stats = syncByProvider.get(pid);
+            long totalSync = stats == null ? 0L : longValue(stats[1]);
+            long successCount = stats == null ? 0L : longValue(stats[2]);
+            long failedCount = stats == null ? 0L : longValue(stats[3]);
 
             totalSyncSuccess += (int) successCount;
             totalSyncFailed += (int) failedCount;
@@ -135,13 +171,14 @@ public class DashboardService {
             double rate = (totalSync > 0) ? Math.round(((double) successCount / totalSync * 100.0) * 10.0) / 10.0 : 100.0;
 
             // Tìm lần đồng bộ gần nhất
-            List<LocalDateTime> lastTimes = em.createQuery(
-                    "SELECT l.createdAt FROM ProviderSyncLog l WHERE l.provider.providerId = :pid ORDER BY l.createdAt DESC", LocalDateTime.class)
-                    .setParameter("pid", pid)
-                    .setMaxResults(1)
-                    .getResultList();
-
-            String lastSyncTime = lastTimes.isEmpty() ? "Chưa có lượt sync" : lastTimes.get(0).format(timeFormatter);
+            Object lastSyncValue = stats == null ? null : stats[4];
+            LocalDateTime lastSync = null;
+            if (lastSyncValue instanceof java.sql.Timestamp timestamp) {
+                lastSync = timestamp.toLocalDateTime();
+            } else if (lastSyncValue instanceof LocalDateTime localDateTime) {
+                lastSync = localDateTime;
+            }
+            String lastSyncTime = lastSync == null ? "Chưa có lượt sync" : lastSync.format(timeFormatter);
 
             String statusText = (failedCount == 0) ? "Hoạt động tốt" : (failedCount < 5 ? "Cần lưu ý" : "Lỗi đồng bộ");
             String badgeClass = (failedCount == 0) ? "badge bg-success-subtle text-success border border-success-subtle"
@@ -216,6 +253,26 @@ public class DashboardService {
         } catch (Exception e) {
             return 0L;
         }
+    }
+
+    private long longValue(Object value) {
+        if (value == null) {
+            return 0L;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        return 0L;
+    }
+
+    private Map<Long, Long> countMap(List<Object[]> rows) {
+        Map<Long, Long> result = new HashMap<>();
+        for (Object[] row : rows) {
+            if (row != null && row.length >= 2 && row[0] instanceof Number key) {
+                result.put(key.longValue(), longValue(row[1]));
+            }
+        }
+        return result;
     }
 
     // Dữ liệu dùng khi chạy Unit Test độc lập

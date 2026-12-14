@@ -47,6 +47,8 @@ public class CinemaSyncService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SyncRunResult syncStarted(String providerCode, SyncRequestDTO request, Long logId) {
+        SyncExecutionGuard.check();
+        logs.running(logId);
         var provider = providers.findByCode(providerCode).orElseThrow();
         long started = System.nanoTime();
         LocalDate date = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
@@ -54,6 +56,7 @@ public class CinemaSyncService {
         try {
             if (!"ACTIVE".equals(provider.getStatus())) throw new IllegalArgumentException("Nhà cung cấp không ACTIVE");
             var read = factory.getAdapter(providerCode).sync(request, date);
+            SyncExecutionGuard.check();
             if (!providerCode.equals(read.providerCode())) throw new IllegalArgumentException("Adapter trả về sai mã nguồn");
             for (var error : read.errors()) run.fail(error.entityType(), error.externalId(), error.message());
             var data = read.data();
@@ -66,10 +69,12 @@ public class CinemaSyncService {
             // Movies are imported once per distinct reference, before any showtime is written.
             Map<ProviderReferenceDTO, String> movieFailures = new HashMap<>();
             for (var movie : data.showtimes().stream().map(ShowtimeDTO::movie).distinct().toList()) {
+                SyncExecutionGuard.check();
                 try { ensureMovie(movie); }
                 catch (RuntimeException ex) { movieFailures.put(movie, reason(ex)); }
             }
             for (var show : data.showtimes()) {
+                SyncExecutionGuard.check();
                 if (movieFailures.containsKey(show.movie())) {
                     run.fail(SHOWTIME, show.externalId(), "Không nhập được phim " + show.movie().externalId()
                             + ": " + movieFailures.get(show.movie()));
@@ -79,6 +84,7 @@ public class CinemaSyncService {
         } catch (RuntimeException ex) {
             run.fail(null, null, reason(ex));
         }
+        SyncExecutionGuard.check();
         var result = new SyncRunResult(logId, providerCode, run.errors.isEmpty() ? "SUCCESS" : "FAILED", date,
                 run.success + run.errors.size(), run.success, run.errors.size(),
                 (System.nanoTime() - started) / 1_000_000, run.errors);
@@ -114,6 +120,7 @@ public class CinemaSyncService {
         }
         <T> void save(List<T> records, ProviderEntityType type, Function<T, String> id) {
             for (T source : records) {
+                SyncExecutionGuard.check();
                 try {
                     if (references(source).stream().anyMatch(failedRefs::contains))
                         throw new IllegalArgumentException("Bản ghi cha lỗi trong đợt này; không sử dụng lại dữ liệu cha cũ");
@@ -148,6 +155,7 @@ public class CinemaSyncService {
         }
         List<CinemaBrandDTO> resolved = new ArrayList<>(brands.size());
         for (CinemaBrandDTO brand : brands) {
+            SyncExecutionGuard.check();
             String sourceUrl = brand.logoUrl();
             if (sourceUrl == null || sourceUrl.isBlank() || sourceUrl.contains("res.cloudinary.com")) {
                 resolved.add(brand);
