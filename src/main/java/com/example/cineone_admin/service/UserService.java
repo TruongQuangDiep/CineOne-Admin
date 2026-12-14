@@ -7,6 +7,7 @@ import com.example.cineone_admin.entity.MembershipTier;
 import com.example.cineone_admin.entity.User;
 import com.example.cineone_admin.repository.MembershipTierRepository;
 import com.example.cineone_admin.repository.UserRepository;
+import com.example.cineone_admin.util.VietnamPhoneUtil;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.validation.Valid;
@@ -131,19 +132,26 @@ public class UserService {
             user.setFullName(request.getFullName());
         }
         if (request.getPhone() != null) {
-            String normalizedPhone = request.getPhone().trim();
-            if (normalizedPhone.isEmpty()) {
-                user.setPhone(null);
-                user.setPhoneVerified(false);
-            } else {
-                user.setPhone(normalizedPhone);
+            String newPhone;
+            try {
+                newPhone = VietnamPhoneUtil.normalize(request.getPhone());
+            } catch (IllegalArgumentException ex) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage());
             }
+
+            if (newPhone != null
+                    && users.existsByPhoneInAndUserIdNot(
+                            VietnamPhoneUtil.variants(newPhone), user.getUserId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Số điện thoại đã được sử dụng bởi tài khoản khác.");
+            }
+
+            if (!Objects.equals(user.getPhone(), newPhone)) {
+                user.setPhoneVerified(false);
+            }
+            user.setPhone(newPhone);
         }
         if (request.getHomeAddress() != null) {
             user.setHomeAddress(request.getHomeAddress());
-        }
-        if (request.getPhoneVerified() != null) {
-            user.setPhoneVerified(user.getPhone() != null && Boolean.TRUE.equals(request.getPhoneVerified()));
         }
 
         users.save(user);

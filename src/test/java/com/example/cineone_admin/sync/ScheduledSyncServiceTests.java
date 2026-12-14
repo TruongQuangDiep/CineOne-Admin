@@ -97,7 +97,7 @@ class ScheduledSyncServiceTests {
 
     @Test
     void schedulesDailyAtTwoAmVietnamTime() throws NoSuchMethodException {
-        var method = ScheduledSyncService.class.getDeclaredMethod("syncAllActive");
+        var method = LocalSyncScheduler.class.getDeclaredMethod("runDailySync");
         var scheduled = method.getAnnotation(Scheduled.class);
         assertNotNull(scheduled);
         assertEquals("${cineone.sync.cron:0 0 2 * * *}", scheduled.cron());
@@ -109,6 +109,10 @@ class ScheduledSyncServiceTests {
         var atTwoAm = cron.next(beforeTwoAm);
         assertEquals(ZonedDateTime.of(2026, 11, 14, 2, 0, 0, 0, zone), atTwoAm);
         assertEquals(ZonedDateTime.of(2026, 11, 15, 2, 0, 0, 0, zone), cron.next(atTwoAm));
+
+        var sync = mock(ScheduledSyncService.class);
+        new LocalSyncScheduler(sync).runDailySync();
+        verify(sync).syncAllActive();
     }
 
     @Test

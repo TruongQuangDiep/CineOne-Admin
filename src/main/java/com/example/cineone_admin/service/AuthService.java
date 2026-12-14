@@ -9,6 +9,7 @@ import com.example.cineone_admin.enums.UserStatus;
 import com.example.cineone_admin.repository.MembershipTierRepository;
 import com.example.cineone_admin.repository.UserRepository;
 import com.example.cineone_admin.security.JwtTokenProvider;
+import com.example.cineone_admin.util.VietnamPhoneUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -58,6 +59,17 @@ public class AuthService implements UserDetailsService {
     @Transactional
     public Map<String, Object> registerMobile(RegisterRequest request) {
         Map<String, Object> response = new HashMap<>();
+        String normalizedPhone;
+
+        try {
+            normalizedPhone = VietnamPhoneUtil.normalize(request.getPhone());
+        } catch (IllegalArgumentException ex) {
+            response.put("success", false);
+            response.put("status", 400);
+            response.put("message", ex.getMessage());
+            response.put("data", null);
+            return response;
+        }
 
         // 1. Kiểm tra trùng Email
         if (userRepository.existsByEmail(request.getEmail())) {
@@ -69,8 +81,8 @@ public class AuthService implements UserDetailsService {
         }
 
         // 2. Kiểm tra trùng Số điện thoại
-        if (request.getPhone() != null && !request.getPhone().isBlank() 
-                && userRepository.existsByPhone(request.getPhone().trim())) {
+        if (normalizedPhone != null
+                && userRepository.existsByPhoneIn(VietnamPhoneUtil.variants(normalizedPhone))) {
             response.put("success", false);
             response.put("status", 400);
             response.put("message", "Số điện thoại đã được sử dụng.");
@@ -95,7 +107,7 @@ public class AuthService implements UserDetailsService {
         user.setEmail(request.getEmail().trim());
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         user.setFullName(request.getFullName());
-        user.setPhone(request.getPhone() != null ? request.getPhone().trim() : null);
+        user.setPhone(normalizedPhone);
         user.setRole("USER");
         user.setStatus("ACTIVE");
         user.setEmailVerified(false);
