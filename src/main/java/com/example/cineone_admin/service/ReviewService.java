@@ -20,6 +20,8 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -78,8 +80,8 @@ public class ReviewService {
         Review review = get(id);
         review.setStatus(visible ? "VISIBLE" : "HIDDEN");
 
-        if (reviewSummarizerService != null && review.getMovie() != null) {
-            reviewSummarizerService.invalidate(review.getMovie().getMovieId());
+        if (review.getMovie() != null) {
+            invalidateSummaryAfterCommit(review.getMovie().getMovieId());
         }
     }
 
@@ -230,9 +232,7 @@ public class ReviewService {
         }
 
         Review saved = reviews.save(review);
-        if (reviewSummarizerService != null) {
-            reviewSummarizerService.invalidate(movie.getMovieId());
-        }
+        invalidateSummaryAfterCommit(movie.getMovieId());
         String created = saved.getCreatedAt() != null ? saved.getCreatedAt().format(DATE_FORMATTER) : LocalDateTime.now().format(DATE_FORMATTER);
 
         return MovieReviewItemResponse.builder()
@@ -338,5 +338,26 @@ public class ReviewService {
                     .createdAt(created)
                     .build();
         }).toList();
+    }
+
+    private void invalidateSummaryAfterCommit(Long movieId) {
+        if (reviewSummarizerService == null || movieId == null) {
+            return;
+        }
+
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            reviewSummarizerService.invalidate(movieId);
+                        }
+                    }
+            );
+        } else {
+            reviewSummarizerService.invalidate(movieId);
+        }
     }
 }
