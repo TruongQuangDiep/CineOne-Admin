@@ -207,4 +207,69 @@ class ReviewSummarizerServiceTests {
                 () -> service.summarize(5L));
         assertEquals(AiExtractionException.Kind.INVALID_RESPONSE, ex.getKind());
     }
+
+    @Test
+    void refreshesSummaryWhenVisibleReviewsChange() {
+        Movie m = movie(77L, "Phim mau");
+
+        Review first = review(
+                701L, m, 5, "Hinh anh dep.", "VISIBLE"
+        );
+
+        Review second = review(
+                702L, m, 3, "Nhip phim cham.", "VISIBLE"
+        );
+
+        MovieRepository movieRepo = mock(MovieRepository.class);
+        ReviewRepository reviewRepo = mock(ReviewRepository.class);
+
+        when(movieRepo.findById(77L))
+                .thenReturn(Optional.of(m));
+
+        when(reviewRepo
+                .findByMovie_MovieIdAndStatusOrderByCreatedAtDescReviewIdDesc(
+                        77L, "VISIBLE"))
+                .thenReturn(
+                        List.of(first, second),
+                        List.of(first),
+                        List.of(first),
+                        List.of()
+                );
+
+        AtomicInteger calls = new AtomicInteger();
+
+        ReviewSummarizerService service = new ReviewSummarizerService(
+                (system, user, schema) -> {
+                    int call = calls.incrementAndGet();
+
+                    if (call == 2) {
+                        assertFalse(user.contains("Nhip phim cham."));
+                    }
+
+                    return """
+                            {
+                            "summary": "Phim co hinh anh dep.",
+                            "highlights": ["Hinh anh dep"]
+                            }
+                            """;
+                },
+                movieRepo,
+                reviewRepo
+        );
+
+        assertEquals(2, service.summarize(77L).reviewCount());
+
+        // Giả lập đã ẩn một đánh giá, không gọi invalidate:
+        // cache vẫn phải tự nhận ra dữ liệu nguồn thay đổi.
+        assertEquals(1, service.summarize(77L).reviewCount());
+        assertEquals(2, calls.get());
+
+        // Dữ liệu không đổi: dùng cache, không gọi Gemini thêm.
+        assertEquals(1, service.summarize(77L).reviewCount());
+        assertEquals(2, calls.get());
+
+        // Không còn đánh giá hiển thị: trả thông báo dự phòng.
+        assertFalse(service.summarize(77L).summarized());
+        assertEquals(2, calls.get());
+    }
 }
