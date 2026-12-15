@@ -42,7 +42,14 @@ public class ReviewSummarizerService {
     private final String systemPrompt;
     private final Map<String, Object> schema;
     private final SearchInputGuard outputGuard = new SearchInputGuard();
-    private final Map<Long, ReviewSummaryResponse> summaryCache = new ConcurrentHashMap<>();
+    private record CachedSummary(
+            String sourceJson,
+            ReviewSummaryResponse response
+    ) {
+    }
+
+    private final Map<Long, CachedSummary> summaryCache =
+            new ConcurrentHashMap<>();
     private final JsonMapper mapper = JsonMapper.builder(JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
@@ -83,11 +90,6 @@ public class ReviewSummarizerService {
     public ReviewSummaryResponse summarize(Long movieId) {
         if (movieId == null || movieId <= 0) {
             throw new AiExtractionException(AiExtractionException.Kind.INVALID_INPUT);
-        }
-
-        ReviewSummaryResponse cached = summaryCache.get(movieId);
-        if (cached != null) {
-            return cached;
         }
 
         Movie movie = movieRepository.findById(movieId).orElseThrow(
@@ -133,6 +135,7 @@ public class ReviewSummarizerService {
                         .doubleValue();
 
         if (reviewItems.isEmpty()) {
+            summaryCache.remove(movieId);
             return new ReviewSummaryResponse(
                     movie.getMovieId(),
                     movieTitle,
@@ -150,9 +153,34 @@ public class ReviewSummarizerService {
         payload.put("average_rating", averageRating);
         payload.put("reviews", reviewItems);
 
-        String rawResponse = generator.generate(systemPrompt, mapper.writeValueAsString(payload), schema);
-        ReviewSummaryResponse result = parseResponse(movie.getMovieId(), movieTitle, visibleCount, reviewItems.size(), averageRating, rawResponse);
-        summaryCache.put(movieId, result);
+        String sourceJson = mapper.writeValueAsString(payload);
+
+        CachedSummary cached = summaryCache.get(movieId);
+
+        if (cached != null && cached.sourceJson().equals(sourceJson)) {
+            return cached.response();
+        }
+
+        String rawResponse = generator.generate(
+                systemPrompt,
+                sourceJson,
+                schema
+        );
+
+        ReviewSummaryResponse result = parseResponse(
+                movie.getMovieId(),
+                movieTitle,
+                visibleCount,
+                reviewItems.size(),
+                averageRating,
+                rawResponse
+        );
+
+        summaryCache.put(
+                movieId,
+                new CachedSummary(sourceJson, result)
+        );
+
         return result;
     }
 

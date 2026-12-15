@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.example.cineone_admin.util.GenreNames;
 import java.time.LocalDate;
 import java.util.*;
 
@@ -37,8 +38,11 @@ public class CatalogService {
         String where = " where " + visible("MOVIE", "x.movieId") + search("x.title", "q", q, params)
                 + equals("x.status", "status", status, params);
         if (genreId != null) {
-            params.put("genreId", genreId);
-            where += " and exists (select g.id from MovieGenre g where g.movie = x and g.genre.genreId = :genreId)";
+            params.put("genreIds", equivalentGenreIds(genreId));
+
+            where += " and exists (select g.id from MovieGenre g"
+                    + " where g.movie = x"
+                    + " and g.genre.genreId in :genreIds)";
         }
         Page<Movie> result = page(Movie.class, "select x from Movie x", "select count(x) from Movie x",
                 where, "x.title, x.movieId", params, page, size);
@@ -67,7 +71,57 @@ public class CatalogService {
         return result;
     }
 
-    public List<Genre> genres() { return em.createQuery("select g from Genre g order by g.name", Genre.class).getResultList(); }
+    private List<Genre> allGenres() {
+        return em.createQuery(
+                "select g from Genre g order by g.genreId",
+                Genre.class
+        ).getResultList();
+    }
+
+    public List<Genre> genres() {
+        Map<String, Genre> grouped = new LinkedHashMap<>();
+
+        for (Genre source : allGenres()) {
+            String key = GenreNames.key(source.getName());
+
+            if (key.isBlank() || grouped.containsKey(key)) {
+                continue;
+            }
+
+            // Tạo đối tượng hiển thị riêng, không đổi Entity trong Database.
+            Genre option = new Genre();
+            option.setGenreId(source.getGenreId());
+            option.setName(GenreNames.display(source.getName()));
+
+            grouped.put(key, option);
+        }
+
+        return grouped.values().stream()
+                .sorted(Comparator.comparing(Genre::getName))
+                .toList();
+    }
+
+    private List<Long> equivalentGenreIds(Long selectedId) {
+        List<Genre> all = allGenres();
+
+        Genre selected = all.stream()
+                .filter(g -> Objects.equals(g.getGenreId(), selectedId))
+                .findFirst()
+                .orElse(null);
+
+        if (selected == null) {
+            return List.of(selectedId);
+        }
+
+        String selectedKey = GenreNames.key(selected.getName());
+
+        return all.stream()
+                .filter(g -> Objects.equals(g.getGenreId(), selectedId)
+                        || (!selectedKey.isBlank()
+                        && selectedKey.equals(GenreNames.key(g.getName()))))
+                .map(Genre::getGenreId)
+                .toList();
+    }
 
     public List<DataProvider> providers() {
         return em.createQuery("select p from DataProvider p where p.providerType = 'CINEMA'"
@@ -190,15 +244,33 @@ public class CatalogService {
     }
 
     private Map<Long, String> genresFor(List<Long> ids) {
-        Map<Long, List<String>> result = new HashMap<>();
+        Map<Long, Set<String>> result = new HashMap<>();
+
         if (!ids.isEmpty()) {
-            List<MovieGenre> links = em.createQuery("select g from MovieGenre g join fetch g.genre where g.movie.movieId in :ids"
-                    + " order by g.genre.name", MovieGenre.class).setParameter("ids", ids).getResultList();
-            for (MovieGenre link : links) result.computeIfAbsent(link.getMovie().getMovieId(), ignored -> new ArrayList<>())
-                    .add(link.getGenre().getName());
+            List<MovieGenre> links = em.createQuery(
+                    "select g from MovieGenre g join fetch g.genre"
+                            + " where g.movie.movieId in :ids"
+                            + " order by g.genre.name",
+                    MovieGenre.class
+            ).setParameter("ids", ids).getResultList();
+
+            for (MovieGenre link : links) {
+                String name = GenreNames.display(link.getGenre().getName());
+
+                if (!name.isBlank()) {
+                    result.computeIfAbsent(
+                            link.getMovie().getMovieId(),
+                            ignored -> new TreeSet<>()
+                    ).add(name);
+                }
+            }
         }
+
         Map<Long, String> names = new HashMap<>();
-        result.forEach((id, values) -> names.put(id, String.join(", ", values)));
+
+        result.forEach((id, values) ->
+                names.put(id, String.join(", ", values)));
+
         return names;
     }
 
