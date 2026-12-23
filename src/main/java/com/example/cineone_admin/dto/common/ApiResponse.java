@@ -1,5 +1,6 @@
 package com.example.cineone_admin.dto.common;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -17,6 +18,8 @@ public class ApiResponse<T> {
     private int status;
     private String message;
     private T data;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String errorCode;
 
     public ApiResponse(int status, String message, T data) {
         this.success = status >= 200 && status < 300;
