@@ -196,7 +196,7 @@ public class TicketService {
                 .seatCodes(ticket.getSeatInfo())
                 .showtime(showDateTime)
                 .showDate(showDate)
-                .showTime(showTime)
+                .showTimeText(showTime)
                 .showDateTime(showDateTimeText)
                 .totalAmount(ticket.getTotalAmount())
                 .status(ticket.getStatus())

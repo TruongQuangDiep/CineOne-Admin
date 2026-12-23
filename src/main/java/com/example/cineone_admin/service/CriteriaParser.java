@@ -22,10 +22,15 @@ public final class CriteriaParser {
         try {
             if (json == null || json.isBlank() || json.length() > 8192) throw invalid();
             JsonNode root = mapper.readTree(json);
-            keys(root, "movie_title", "genre", "date", "time_range", "location");
+            keys(root, Set.of("movie_title", "genre", "date", "time_range", "location"),
+                    Set.of("use_previous_movie", "any_date", "intent"));
+            boolean usePreviousMovie = optionalFlag(root, "use_previous_movie");
+            boolean anyDate = optionalFlag(root, "any_date");
+            SearchCriteria.Intent intent = optionalIntent(root);
             String movie = text(root.get("movie_title"), 255);
             String genre = text(root.get("genre"), 100);
             String dateText = text(root.get("date"), 10);
+            if ((usePreviousMovie && movie != null) || (anyDate && dateText != null)) throw invalid();
             LocalDate date = null;
             if (dateText != null) {
                 if (!dateText.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) throw invalid();
@@ -51,17 +56,36 @@ public final class CriteriaParser {
                 if (privateReference != (value == null)) throw invalid();
                 location = new SearchCriteria.Location(type, value);
             }
-            return new SearchCriteria(movie, genre, date, time, location);
+            return new SearchCriteria(movie, genre, date, time, location, usePreviousMovie, anyDate, intent);
         } catch (RuntimeException e) {
             throw invalid();
         }
     }
 
+    private static SearchCriteria.Intent optionalIntent(JsonNode node) {
+        var value = node.get("intent");
+        if (value == null) return null;
+        if (!value.isString()) throw invalid();
+        return SearchCriteria.Intent.valueOf(value.asString());
+    }
+
+    private static boolean optionalFlag(JsonNode node, String name) {
+        var value = node.get(name);
+        if (value == null) return false;
+        if (!value.isBoolean()) throw invalid();
+        return value.asBoolean();
+    }
+
     private static void keys(JsonNode node, String... expected) {
+        keys(node, Set.of(expected), Set.of());
+    }
+
+    private static void keys(JsonNode node, Set<String> required, Set<String> optional) {
         if (node == null || !node.isObject()) throw invalid();
         Set<String> actual = new HashSet<>();
         node.propertyNames().forEach(actual::add);
-        if (!actual.equals(Set.of(expected))) throw invalid();
+        actual.removeAll(optional);
+        if (!actual.equals(required)) throw invalid();
     }
 
     private String text(JsonNode node, int max) {

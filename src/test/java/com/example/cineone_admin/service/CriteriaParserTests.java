@@ -17,6 +17,24 @@ class CriteriaParserTests {
             """;
     private final CriteriaParser parser = new CriteriaParser();
 
+    @Test void rejectsInvalidOrContradictoryContextFlags() {
+        invalid(EMPTY.replace("{", "{\"any_date\":\"true\","));
+        invalid(EMPTY.replace("{", "{\"use_previous_movie\":null,"));
+        invalid(EMPTY.replace("\"date\":null", "\"date\":\"2026-10-30\",\"any_date\":true"));
+        invalid(EMPTY.replace("\"movie_title\":null", "\"movie_title\":\"Dune\",\"use_previous_movie\":true"));
+    }
+
+    @Test void parsesValidIntentValuesAndRejectsInvalidIntent() {
+        for (var expected : SearchCriteria.Intent.values()) {
+            var parsed = parser.parse(EMPTY.replace("{", "{\"intent\":\"" + expected.name() + "\","));
+            assertEquals(expected, parsed.intent());
+        }
+        invalid(EMPTY.replace("{", "{\"intent\":\"CHAT\","));
+        invalid(EMPTY.replace("{", "{\"intent\":null,"));
+        invalid(EMPTY.replace("{", "{\"intent\":true,"));
+        invalid(EMPTY.replace("{", "{\"intent\":123,"));
+    }
+
     @Test void allowsAllFieldsToBeUnknownAndSerializesExactlyFiveKeys() {
         var result = parser.parse(EMPTY);
         assertNull(result.movieTitle());

@@ -28,7 +28,8 @@ public final class SearchTimeNormalizer {
         var range = criteria.timeRange();
         if (range == null) return criteria;
         return new SearchCriteria(criteria.movieTitle(), criteria.genre(), criteria.date(),
-                normalize(range), criteria.location());
+                normalize(range), criteria.location(), criteria.usePreviousMovie(), criteria.anyDate(),
+                criteria.intent());
     }
 
     private TimeRange normalize(TimeRange raw) {

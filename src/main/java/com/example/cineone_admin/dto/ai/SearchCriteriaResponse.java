@@ -17,14 +17,17 @@ public record SearchCriteriaResponse(
         String brand,
         boolean requiresClarification,
         String clarificationQuestion,
-        Double confidence
+        Double confidence,
+        boolean usePreviousMovie,
+        boolean anyDate,
+        String intent
 ) {
     private static final String TIME_CLARIFICATION_PROMPT =
             "Bạn muốn xem khung giờ nào (sáng, chiều hay tối)?";
 
     public static SearchCriteriaResponse from(SearchCriteria criteria) {
         if (criteria == null) {
-            return new SearchCriteriaResponse(null, null, null, null, null, null, null, false, null, null);
+            return new SearchCriteriaResponse(null, null, null, null, null, null, null, false, null, null, false, false, null);
         }
 
         SearchCriteria.TimeRange tr = criteria.timeRange();
@@ -70,7 +73,10 @@ public record SearchCriteriaResponse(
                 brand,
                 requiresClarification,
                 clarificationQuestion,
-                null
+                null,
+                criteria.usePreviousMovie(),
+                criteria.anyDate(),
+                criteria.intent() != null ? criteria.intent().name() : null
         );
     }
 
