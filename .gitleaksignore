@@ -1,0 +1,4 @@
+# Hai phat hien JWT mau trong test chan du lieu nhay cam.
+# Chi bo qua dung fingerprint da ra soat, khong bo qua ca tep test.
+c56ebfbf5fbafd94abd08deac1ee6b7989166c24:src/test/java/com/example/cineone_admin/service/FaqRagServiceTests.java:jwt:135
+e2d77066b005b80f31e3c8d095bd572d2a67c528:src/test/java/com/example/cineone_admin/service/FaqRagServiceTests.java:jwt:135
