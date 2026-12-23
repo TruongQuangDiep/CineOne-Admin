@@ -6,9 +6,12 @@ import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.entity.*;
 import com.example.cineone_admin.enums.BookingStatus;
 import com.example.cineone_admin.exception.ResourceNotFoundException;
+import com.example.cineone_admin.repository.BookingSeatRepository;
 import com.example.cineone_admin.repository.BookingRepository;
+import com.example.cineone_admin.repository.SeatRepository;
 import com.example.cineone_admin.repository.ShowtimeRepository;
 import com.example.cineone_admin.repository.UserRepository;
+import org.mockito.ArgumentCaptor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,7 +27,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -44,6 +49,15 @@ class BookingServiceTests {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private SeatRepository seatRepository;
+
+    @Mock
+    private BookingSeatRepository bookingSeatRepository;
+
+    @Mock
+    private SeatHoldService seatHoldService;
 
     @InjectMocks
     private BookingService bookingService;
@@ -171,7 +185,7 @@ class BookingServiceTests {
         pastShowtime.setStartTime(ShowtimeBookingRules.now().minusMinutes(1));
 
         when(userRepository.findById(10L)).thenReturn(Optional.of(user));
-        when(showtimeRepository.findById(20L)).thenReturn(Optional.of(pastShowtime));
+        when(showtimeRepository.findForBookingUpdate(20L)).thenReturn(Optional.of(pastShowtime));
 
         CreateBookingRequest request = new CreateBookingRequest(
                 20L, List.of(1L), List.of(), BigDecimal.valueOf(85000), BigDecimal.ZERO, null
@@ -193,7 +207,7 @@ class BookingServiceTests {
         closedShowtime.setStartTime(ShowtimeBookingRules.now().plusHours(2));
 
         when(userRepository.findById(10L)).thenReturn(Optional.of(user));
-        when(showtimeRepository.findById(20L)).thenReturn(Optional.of(closedShowtime));
+        when(showtimeRepository.findForBookingUpdate(20L)).thenReturn(Optional.of(closedShowtime));
 
         CreateBookingRequest request = new CreateBookingRequest(
                 20L, List.of(1L), List.of(), BigDecimal.valueOf(85000), BigDecimal.ZERO, null
@@ -203,5 +217,140 @@ class BookingServiceTests {
                 () -> bookingService.createBookingFromMobile(request, auth));
         assertEquals(ShowtimeBookingRules.MSG_SHOWTIME_CLOSED, ex.getMessage());
         verify(bookingRepository, never()).save(any());
+    }
+
+    @Test
+    void createBooking_ShouldUseSameDeadlineForBookingAndFirestore() {
+        prepareValidBookingRequest();
+
+        Authentication auth =
+                new UsernamePasswordAuthenticationToken(
+                        "10", "N/A", List.of());
+
+        CreateBookingRequest request = new CreateBookingRequest(
+                20L,
+                List.of(1L),
+                List.of(),
+                BigDecimal.valueOf(85000),
+                BigDecimal.ZERO,
+                null);
+
+        when(bookingRepository.save(any(Booking.class)))
+                .thenAnswer(invocation -> {
+                    Booking booking = invocation.getArgument(0);
+                    booking.setBookingId(55L);
+                    return booking;
+                });
+
+        Instant before = Instant.now();
+
+        var result = bookingService.createBookingFromMobile(request, auth);
+
+        Instant after = Instant.now();
+
+        ArgumentCaptor<Instant> deadlineCaptor =
+                ArgumentCaptor.forClass(Instant.class);
+
+        verify(seatHoldService).validateAndExtendHoldsForBooking(
+                eq(20L),
+                eq(10L),
+                eq(List.of(1L)),
+                deadlineCaptor.capture());
+
+        ArgumentCaptor<Booking> bookingCaptor =
+                ArgumentCaptor.forClass(Booking.class);
+
+        verify(bookingRepository).save(bookingCaptor.capture());
+
+        Instant firestoreDeadline = deadlineCaptor.getValue();
+        Booking saved = bookingCaptor.getValue();
+
+        // Hạn mới khoảng 10 phút từ lúc tạo đơn.
+        // Cho phép chênh dưới một giây do code làm tròn xuống giây.
+        assertFalse(firestoreDeadline.isBefore(before.plusSeconds(599)));
+        assertFalse(firestoreDeadline.isAfter(after.plusSeconds(600)));
+
+        // Hạn lưu vào đơn phải chính xác bằng hạn gửi sang Firestore.
+        assertEquals(
+                LocalDateTime.ofInstant(
+                        firestoreDeadline, ZoneId.systemDefault()),
+                saved.getHoldExpiresAt());
+
+        assertEquals(BookingStatus.HELD, saved.getStatus());
+        assertEquals(55L, result.get("bookingId"));
+        assertEquals(
+                saved.getHoldExpiresAt().toString(),
+                result.get("holdExpiresAt"));
+
+        verify(bookingSeatRepository).countConflictingSeats(
+                20L,
+                List.of(1L),
+                List.of(BookingStatus.CANCELLED, BookingStatus.EXPIRED));
+
+        verify(bookingSeatRepository).saveAll(any());
+    }
+
+    @Test
+    void createBooking_ShouldNotSave_WhenFinalHoldValidationFails() {
+        prepareValidBookingRequest();
+
+        Authentication auth =
+                new UsernamePasswordAuthenticationToken(
+                        "10", "N/A", List.of());
+
+        CreateBookingRequest request = new CreateBookingRequest(
+                20L,
+                List.of(1L),
+                List.of(),
+                BigDecimal.valueOf(85000),
+                BigDecimal.ZERO,
+                null);
+
+        BusinessException failure =
+                new BusinessException("Lượt giữ ghế đã hết hạn.");
+
+        when(seatHoldService.validateAndExtendHoldsForBooking(
+                eq(20L),
+                eq(10L),
+                eq(List.of(1L)),
+                any(Instant.class)))
+                .thenThrow(failure);
+
+        BusinessException actual = assertThrows(
+                BusinessException.class,
+                () -> bookingService.createBookingFromMobile(request, auth));
+
+        assertSame(failure, actual);
+
+        verify(bookingRepository, never()).save(any());
+        verify(bookingSeatRepository, never()).saveAll(any());
+    }
+
+    private void prepareValidBookingRequest() {
+        User user = mockBooking.getUser();
+        Showtime showtime = mockBooking.getShowtime();
+
+        showtime.setStatus("OPEN");
+        showtime.setStartTime(ShowtimeBookingRules.now().plusHours(2));
+        showtime.setBasePrice(BigDecimal.valueOf(85000));
+        showtime.getRoom().setRoomId(30L);
+
+        Seat seat = new Seat();
+        seat.setSeatId(1L);
+        seat.setRoom(showtime.getRoom());
+
+        when(userRepository.findById(10L))
+                .thenReturn(Optional.of(user));
+
+        when(showtimeRepository.findForBookingUpdate(20L))
+                .thenReturn(Optional.of(showtime));
+
+        // Lượt chọn ghế ban đầu chỉ còn khoảng hai phút.
+        when(seatHoldService.validateHoldsForBooking(
+                20L, 10L, List.of(1L)))
+                .thenReturn(Instant.now().plusSeconds(120));
+
+        when(seatRepository.findAllById(List.of(1L)))
+                .thenReturn(List.of(seat));
     }
 }
