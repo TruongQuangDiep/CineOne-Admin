@@ -342,6 +342,37 @@ class AiApiControllerIntegrationTests {
     }
 
     @Test
+    void searchCriteriaEndpointExposesIntentAndFollowUpFlags() throws Exception {
+        fakeAiConfig.delegate.set((system, user, schema) -> """
+                {
+                  "intent": "SEARCH",
+                  "movie_title": null,
+                  "genre": null,
+                  "date": null,
+                  "time_range": null,
+                  "location": null,
+                  "use_previous_movie": true,
+                  "any_date": true
+                }
+                """);
+
+        mvc.perform(post("/api/v1/ai/search-criteria")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "query": "kiem suat chieu cua bo nay di, khong phan biet ngay"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value(200))
+                .andExpect(jsonPath("$.data.intent").value("SEARCH"))
+                .andExpect(jsonPath("$.data.usePreviousMovie").value(true))
+                .andExpect(jsonPath("$.data.anyDate").value(true))
+                .andExpect(jsonPath("$.data.movieTitle").value(nullValue()))
+                .andExpect(jsonPath("$.data.date").value(nullValue()));
+    }
+
+    @Test
     void searchCriteriaEndpointRejectsBlankOrPrivateInputWithBadRequest() throws Exception {
         mvc.perform(post("/api/v1/ai/search-criteria")
                         .contentType(MediaType.APPLICATION_JSON)

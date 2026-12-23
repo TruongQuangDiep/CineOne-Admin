@@ -3,7 +3,14 @@
   "additionalProperties": false,
   "required": ["movie_title", "genre", "date", "time_range", "location"],
   "properties": {
+    "intent": {
+      "type": "string",
+      "enum": ["SEARCH", "REVIEW_SUMMARY", "FAQ_POLICY", "UNSUPPORTED"],
+      "description": "Primary intent: SEARCH (find movies, showtimes, cinemas, or refine search filters), REVIEW_SUMMARY (ask for audience reviews/ratings or whether a movie is good/worth watching), FAQ_POLICY (ask about CineOne policies, ticket exchange/refund, VIP membership, check-in/QR, age rating, food rules), UNSUPPORTED (unrelated topics, chit-chat, or abusive input)."
+    },
     "movie_title": {"type": ["string", "null"], "description": "Movie title explicitly requested, otherwise null."},
+    "use_previous_movie": {"type": "boolean", "description": "True when referring to the preceding movie without naming it, for either showtime search or review summary. Leave movie_title null in that case."},
+    "any_date": {"type": "boolean", "description": "True only when the user explicitly accepts any upcoming date or removes the date filter. Set date to null in that case."},
     "genre": {"type": ["string", "null"], "description": "Requested genre in Vietnamese, otherwise null. Do not infer from a movie title."},
     "date": {"type": ["string", "null"], "description": "One unambiguous viewing date as YYYY-MM-DD, using the supplied reference date. Otherwise null."},
     "time_range": {

@@ -11,7 +11,21 @@ public record SearchCriteria(
         String genre,
         LocalDate date,
         @JsonProperty("time_range") TimeRange timeRange,
-        Location location) {
+        Location location,
+        @JsonProperty("use_previous_movie") @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean usePreviousMovie,
+        @JsonProperty("any_date") @JsonInclude(JsonInclude.Include.NON_DEFAULT) boolean anyDate,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Intent intent) {
+
+    public enum Intent { SEARCH, REVIEW_SUMMARY, FAQ_POLICY, UNSUPPORTED }
+
+    public SearchCriteria(String movieTitle, String genre, LocalDate date, TimeRange timeRange, Location location) {
+        this(movieTitle, genre, date, timeRange, location, false, false, null);
+    }
+
+    public SearchCriteria(String movieTitle, String genre, LocalDate date, TimeRange timeRange, Location location,
+                          boolean usePreviousMovie, boolean anyDate) {
+        this(movieTitle, genre, date, timeRange, location, usePreviousMovie, anyDate, null);
+    }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record TimeRange(String expression,
