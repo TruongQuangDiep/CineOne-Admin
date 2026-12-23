@@ -163,6 +163,7 @@ public class BookingService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> createBookingFromMobile(CreateBookingRequest request, Authentication authentication) {
         User user = bookingUser(authentication);
+        PaymentAuthorization.requireVerifiedPhone(user);
         Long showtimeId = request.showtimeId();
         Showtime showtime = showtimeRepository.findById(showtimeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy suất chiếu ID: " + showtimeId));
