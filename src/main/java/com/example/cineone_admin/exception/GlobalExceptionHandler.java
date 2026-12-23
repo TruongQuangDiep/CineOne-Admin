@@ -22,6 +22,13 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(ApiResponse.error(400, "Dữ liệu gửi lên không hợp lệ."));
     }
 
+    @ExceptionHandler(PhoneVerificationRequiredException.class)
+    public ResponseEntity<ApiResponse<Void>> handlePhoneVerification(PhoneVerificationRequiredException ex) {
+        ApiResponse<Void> response = ApiResponse.error(ex.getStatusCode().value(), ex.getReason());
+        response.setErrorCode("PHONE_VERIFICATION_REQUIRED");
+        return ResponseEntity.status(ex.getStatusCode()).body(response);
+    }
+
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<ApiResponse<Void>> handleResponseStatusException(ResponseStatusException ex) {
         int code = ex.getStatusCode().value();

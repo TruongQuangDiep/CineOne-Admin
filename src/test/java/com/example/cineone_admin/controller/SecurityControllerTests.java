@@ -2,6 +2,7 @@ package com.example.cineone_admin.controller;
 
 import com.example.cineone_admin.entity.User;
 import com.example.cineone_admin.repository.UserRepository;
+import com.google.cloud.firestore.Firestore;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -30,6 +31,9 @@ import static org.mockito.Mockito.when;
         "spring.jpa.hibernate.ddl-auto=create-drop", "spring.jpa.database-platform=org.hibernate.dialect.H2Dialect",
         "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.H2Dialect"})
 class SecurityControllerTests {
+
+    @MockitoBean
+    private Firestore firestore;
 
     @Autowired
     private WebApplicationContext context;

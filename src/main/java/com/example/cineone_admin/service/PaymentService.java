@@ -23,11 +23,14 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.payos.PayOS;
 import vn.payos.type.Webhook;
@@ -154,9 +157,10 @@ public class PaymentService {
         }
     }
 
-        @Transactional
-    public PaymentLinkResponse createPaymentLink(Long bookingId) throws Exception {
-        Booking booking = lockBooking(bookingId);
+    @Transactional
+    public PaymentLinkResponse createPaymentLink(Long bookingId, Authentication authentication) throws Exception {
+        Booking booking = lockOwnedBooking(bookingId, authentication);
+        PaymentAuthorization.requireVerifiedPhone(booking.getUser());
 
         if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.EXPIRED) {
             throw new IllegalStateException("Đơn đặt vé đã bị hủy hoặc hết thời gian giữ ghế.");
@@ -359,9 +363,9 @@ public class PaymentService {
         }
     }
 
-        @Transactional
-    public Map<String, Object> getPaymentStatusByBookingId(Long bookingId) {
-        Booking booking = lockBooking(bookingId);
+    @Transactional
+    public Map<String, Object> getPaymentStatusByBookingId(Long bookingId, Authentication authentication) {
+        Booking booking = lockOwnedBooking(bookingId, authentication);
 
         Payment payment = paymentRepository.findByBookingForUpdate(booking).orElse(null);
 
@@ -437,35 +441,43 @@ public class PaymentService {
     }
 
     @Transactional
-    public void cancelPaymentByBookingId(Long bookingId, boolean isExpired) {
-        Booking booking = lockBooking(bookingId);
+    public BookingStatus cancelPaymentByBookingId(Long bookingId, boolean isExpired, Authentication authentication) {
+        Booking booking = lockOwnedBooking(bookingId, authentication);
 
-        if (booking.getStatus().isConfirmed()) {
-            throw new IllegalStateException("Đơn đặt vé đã thanh toán thành công, không thể hủy.");
-        }
-        if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.EXPIRED) {
-            return;
+        if (booking.getStatus().isConfirmed() || booking.getStatus() == BookingStatus.CANCELLED
+                || booking.getStatus() == BookingStatus.EXPIRED) {
+            return booking.getStatus();
         }
 
         Payment payment = paymentRepository.findByBookingForUpdate(booking).orElse(null);
         // Kiểm tra lần cuối với payOS đề phòng khách vừa thanh toán xong trước khi bấm hủy
         if (payment != null && payment.getOrderCode() != null) {
+            long orderCode;
+            PaymentLinkData info;
             try {
-                long orderCode = Long.parseLong(payment.getOrderCode());
-                vn.payos.type.PaymentLinkData info = payOS.getPaymentLinkInformation(orderCode);
-                if (info != null && "PAID".equalsIgnoreCase(info.getStatus())) {
-                    confirmBookingPaid(booking, payment);
-                    throw new IllegalStateException("Giao dịch đã được thanh toán thành công trước đó.");
+                orderCode = Long.parseLong(payment.getOrderCode());
+                info = payOS.getPaymentLinkInformation(orderCode);
+            } catch (Exception e) {
+                log.warn("Không thể kiểm tra payOS trước khi hủy đơn #{}", bookingId, e);
+                throw new BusinessException("Chưa kiểm tra được trạng thái thanh toán. Vui lòng thử lại.");
+            }
+            if (info == null || info.getStatus() == null || info.getStatus().isBlank()) {
+                throw new BusinessException("Chưa kiểm tra được trạng thái thanh toán. Vui lòng thử lại.");
+            }
+            if ("PAID".equalsIgnoreCase(info.getStatus())) {
+                if (!isVerifiedPaid(payment, orderCode, info)) {
+                    throw new BusinessException("Thông tin giao dịch trên payOS chưa khớp với đơn vé.");
                 }
-            } catch (IllegalStateException ise) {
-                throw ise;
-            } catch (Exception ignored) { }
+                confirmBookingPaid(booking, payment);
+                return booking.getStatus();
+            }
         }
 
         BookingStatus targetBooking = isExpired ? BookingStatus.EXPIRED : BookingStatus.CANCELLED;
         PaymentStatus targetPayment = isExpired ? PaymentStatus.EXPIRED : PaymentStatus.CANCELLED;
         String reason = isExpired ? "Hết thời gian giữ ghế 10 phút" : "Người dùng hủy thanh toán";
         finalizeUnpaidBooking(booking, payment, targetBooking, targetPayment, reason);
+        return booking.getStatus();
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -491,6 +503,15 @@ public class PaymentService {
 
         finalizeUnpaidBooking(booking, payment, BookingStatus.EXPIRED, PaymentStatus.EXPIRED, "Quá hạn thanh toán 10 phút");
         log.info("[PaymentExpirationWorker] Đã tự động hết hạn đơn #{} (Cập nhật DB + Đóng link payOS + Nhả ghế/voucher).", bookingId);
+    }
+
+    private Booking lockOwnedBooking(Long bookingId, Authentication authentication) {
+        Long userId = PaymentAuthorization.requireUserId(authentication);
+        Booking booking = lockBooking(bookingId);
+        if (booking.getUser() == null || !userId.equals(booking.getUser().getUserId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không có quyền truy cập đơn đặt vé này.");
+        }
+        return booking;
     }
 
     private Booking lockBooking(Long bookingId) {
