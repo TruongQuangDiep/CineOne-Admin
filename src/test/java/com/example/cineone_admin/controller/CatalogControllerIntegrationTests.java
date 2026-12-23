@@ -4,29 +4,40 @@ import com.example.cineone_admin.entity.*;
 import com.example.cineone_admin.enums.*;
 import com.example.cineone_admin.model.RoomType;
 import com.example.cineone_admin.repository.BookingRepository;
+import com.example.cineone_admin.security.JwtTokenProvider;
 import com.example.cineone_admin.service.CatalogService;
+import com.example.cineone_admin.service.EmailService;
 import com.example.cineone_admin.service.ShowtimeBookingRules;
+import com.google.cloud.firestore.Firestore;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.*;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
+import vn.payos.PayOS;
+import vn.payos.type.PaymentLinkData;
 import java.math.BigDecimal;
 import java.time.*;
 import java.nio.file.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.hamcrest.Matchers.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {
+        "jwt.secret=local-booking-authorization-test-key-only", "jwt.expiration-ms=60000",
         "spring.datasource.url=jdbc:h2:mem:catalog16;MODE=MySQL;DB_CLOSE_DELAY=-1",
         "spring.datasource.driver-class-name=org.h2.Driver", "spring.datasource.username=sa", "spring.datasource.password=",
         "spring.jpa.hibernate.ddl-auto=create-drop", "spring.jpa.open-in-view=false",
@@ -35,10 +46,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 @WithMockUser(roles = "ADMIN")
 class CatalogControllerIntegrationTests {
+    @MockitoBean Firestore firestore;
+    @MockitoBean PayOS payOS;
+    @MockitoBean EmailService emailService;
     @Autowired WebApplicationContext context;
     @Autowired EntityManager em;
     @Autowired CatalogService catalog;
     @Autowired BookingRepository bookingRepository;
+    @Autowired JwtTokenProvider tokens;
     MockMvc mvc;
     DataProvider provider, stopped;
     Cinema cinema, other;
@@ -84,7 +99,7 @@ class CatalogControllerIntegrationTests {
                 Files.createDirectories(Path.of(preview)); Files.writeString(Path.of(preview, "screen-" + i + ".html"), html);
             }
         }
-        mvc.perform(get("/movies")).andExpect(content().string(containsString("Hoạt hình")));
+        mvc.perform(get("/movies")).andExpect(content().string(containsString("Hoạt Hình")));
         mvc.perform(get(routes[4])).andExpect(content().string(containsString("VIP_PREMIUM")))
                 .andExpect(content().string(containsString("A3")))
                 .andExpect(content().string(containsString("grid-column: 3")))
@@ -178,6 +193,22 @@ class CatalogControllerIntegrationTests {
                 .andExpect(content().string(containsString("value=\"Phim\"")));
     }
 
+    @Test void mobileBookingRequiresVerifiedPhoneFromCurrentAccount() throws Exception {
+        User customer = bookingCustomer();
+        String jwt = tokens.generateToken(customer.getUserId(), customer.getEmail(), "USER");
+        customer.setPhoneVerified(false);
+        em.flush();
+        em.clear();
+        mvc.perform(post("/api/v1/bookings").header("Authorization", "Bearer " + jwt)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"showtimeId":%d,"seatIds":[1]}
+                                """.formatted(showtime.getShowtimeId())))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errorCode").value("PHONE_VERIFICATION_REQUIRED"));
+        assertEquals(0L, bookingRepository.count());
+    }
+
     @Test void mobileBookingPersistsPricedSeatsAndFoodForAdmin() throws Exception {
         User customer = bookingCustomer();
         seat("A", 2, SeatType.VIP, SeatStatus.ACTIVE);
@@ -222,6 +253,51 @@ class CatalogControllerIntegrationTests {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("Có món không còn bán hoặc không thuộc rạp của suất chiếu."));
         assertEquals(0L, em.createQuery("SELECT COUNT(b) FROM Booking b", Long.class).getSingleResult());
+    }
+
+    @Test void cancelAfterPayingKeepsPaymentAndTicket(@Autowired PlatformTransactionManager transactions) throws Exception {
+        User customer = bookingCustomer();
+        Booking booking = new Booking();
+        booking.setUser(customer);
+        booking.setShowtime(showtime);
+        booking.setBookingCode("CNE-PAID-BEFORE-CANCEL");
+        booking.setTotalAmount(BigDecimal.valueOf(75000));
+        persist(booking);
+        Payment payment = new Payment();
+        payment.setBooking(booking);
+        payment.setProvider("payOS");
+        payment.setOrderCode("123456");
+        payment.setAmount(booking.getTotalAmount());
+        persist(payment);
+        em.flush();
+        em.clear();
+
+        PaymentLinkData info = mock(PaymentLinkData.class);
+        when(info.getStatus()).thenReturn("PAID");
+        when(info.getOrderCode()).thenReturn(123456L);
+        when(info.getAmountPaid()).thenReturn(75000);
+        when(payOS.getPaymentLinkInformation(123456L)).thenReturn(info);
+        String jwt = tokens.generateToken(customer.getUserId(), customer.getEmail(), "USER");
+        for (boolean expired : new boolean[]{false, true}) {
+            mvc.perform(post("/api/v1/payments/cancel/{id}", booking.getBookingId())
+                            .param("expired", String.valueOf(expired)).header("Authorization", "Bearer " + jwt))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.errorCode").value("PAYMENT_ALREADY_PAID"));
+        }
+
+        // Cùng transaction với test, lỗi trả về client không được đánh dấu rollback.
+        assertEquals(Boolean.FALSE, new TransactionTemplate(transactions).execute(TransactionStatus::isRollbackOnly));
+        em.flush();
+        em.clear();
+        assertEquals(BookingStatus.CONFIRMED, em.find(Booking.class, booking.getBookingId()).getStatus());
+        Payment saved = em.find(Payment.class, payment.getPaymentId());
+        assertEquals(PaymentStatus.SUCCESS, saved.getStatus());
+        assertNotNull(saved.getPaidAt());
+        assertEquals(1L, em.createQuery("select count(t) from Ticket t where t.booking = :booking", Long.class)
+                .setParameter("booking", booking).getSingleResult());
+        verify(payOS).getPaymentLinkInformation(123456L);
+        verify(payOS, never()).cancelPaymentLink(anyLong(), anyString());
     }
 
     @Test void statusFormsPersistAllowedChangesAndConfirmedBookingsCountAsPaid() throws Exception {
@@ -308,6 +384,8 @@ class CatalogControllerIntegrationTests {
         customer.setEmail("booking@example.test");
         customer.setPasswordHash("test");
         customer.setFullName("Khách kiểm thử");
+        customer.setPhone("0901234567");
+        customer.setPhoneVerified(true);
         customer.setMembershipTier(tier);
         return persist(customer);
     }

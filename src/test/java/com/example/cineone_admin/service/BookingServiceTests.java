@@ -20,6 +20,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -63,6 +65,7 @@ class BookingServiceTests {
         user.setUserId(10L);
         user.setFullName("Nguyễn Văn A");
         user.setPhone("0901234567");
+        user.setPhoneVerified(true);
         mockBooking.setUser(user);
 
         Cinema cinema = new Cinema();
@@ -140,6 +143,22 @@ class BookingServiceTests {
         assertNull(dto.getCustomerName());
         assertNull(dto.getMovieTitle());
         assertEquals(BookingStatus.PENDING, dto.getStatus()); // Fallback thành công
+    }
+
+    @Test
+    void createBookingFromMobile_RequiresPhoneVerificationBeforePricingOrSaving() {
+        User user = mockBooking.getUser();
+        user.setPhoneVerified(false);
+        when(userRepository.findById(10L)).thenReturn(Optional.of(user));
+        Authentication auth = new UsernamePasswordAuthenticationToken("10", null, List.of());
+        CreateBookingRequest request = new CreateBookingRequest(
+                20L, List.of(1L), List.of(), null, null, "VOUCHER");
+
+        var error = assertThrows(ResponseStatusException.class,
+                () -> bookingService.createBookingFromMobile(request, auth));
+
+        assertEquals(HttpStatus.FORBIDDEN, error.getStatusCode());
+        verifyNoInteractions(showtimeRepository, bookingRepository);
     }
 
     @Test
