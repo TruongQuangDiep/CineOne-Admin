@@ -5,9 +5,11 @@ import com.example.cineone_admin.dto.hold.SeatHoldRequest;
 import com.example.cineone_admin.dto.hold.SeatHoldResponse;
 import com.example.cineone_admin.entity.Seat;
 import com.example.cineone_admin.entity.Showtime;
+import com.example.cineone_admin.enums.BookingStatus;
 import com.example.cineone_admin.enums.SeatStatus;
 import com.example.cineone_admin.exception.BusinessException;
 import com.example.cineone_admin.exception.ResourceNotFoundException;
+import com.example.cineone_admin.repository.BookingSeatRepository;
 import com.example.cineone_admin.repository.SeatRepository;
 import com.example.cineone_admin.repository.ShowtimeRepository;
 import com.google.api.core.ApiFuture;
@@ -18,6 +20,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -34,13 +38,14 @@ public class SeatHoldService {
 
     private final ShowtimeRepository showtimeRepository;
     private final SeatRepository seatRepository;
+    private final BookingSeatRepository bookingSeatRepository;
 
     private static final int MAX_SEATS_PER_HOLD = 8;
-    private static final int FIRESTORE_MAX_BATCH_SIZE = 500;
     private static final long HOLD_TTL_MINUTES = 10;
     private static final String COLLECTION_SHOWTIMES = "showtimes";
     private static final String SUB_COLLECTION_HELD_SEATS = "held_seats";
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public SeatHoldResponse holdSeats(SeatHoldRequest request) {
         checkFirestoreReady();
         if (request.getSeatIds() == null || request.getSeatIds().isEmpty()) {
@@ -62,7 +67,7 @@ public class SeatHoldService {
             throw new BusinessException("Danh sách ghế yêu cầu không được chứa ghế trùng lặp.");
         }
 
-        Showtime showtime = showtimeRepository.findById(request.getShowtimeId())
+        Showtime showtime = showtimeRepository.findForBookingUpdate(request.getShowtimeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy suất chiếu ID: " + request.getShowtimeId()));
         ShowtimeBookingRules.assertBookable(showtime);
 
@@ -79,6 +84,17 @@ public class SeatHoldService {
             if (s.getStatus() != SeatStatus.ACTIVE) {
                 throw new BusinessException("Ghế " + s.getSeatRow() + s.getSeatNumber() + " đang bảo trì hoặc ngừng sử dụng.");
             }
+        }
+
+        long conflictingSeats = bookingSeatRepository.countConflictingSeats(
+                request.getShowtimeId(),
+                request.getSeatIds(),
+                List.of(BookingStatus.CANCELLED, BookingStatus.EXPIRED));
+
+        if (conflictingSeats > 0) {
+            throw new BusinessException(
+                    "Có ghế đang thuộc một đơn đặt vé hoặc đã được bán. "
+                            + "Vui lòng kiểm tra đơn hiện tại hoặc chọn ghế khác.");
         }
 
         Map<Long, String> seatCodeMap = new HashMap<>();
@@ -175,6 +191,7 @@ public class SeatHoldService {
                 .build();
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void releaseSeats(Long showtimeId, Long userId, List<Long> seatIds) {
         checkFirestoreReady();
         if (seatIds == null || seatIds.isEmpty()) {
@@ -192,6 +209,28 @@ public class SeatHoldService {
         }
         if (new HashSet<>(seatIds).size() != seatIds.size()) {
             throw new BusinessException("Danh sách ghế nhả không được chứa ghế trùng lặp.");
+        }
+
+        if (showtimeId == null || userId == null) {
+            throw new BusinessException(
+                    "Thiếu thông tin suất chiếu hoặc người nhả ghế.");
+        }
+
+        // Dùng cùng khóa suất chiếu với luồng tạo đơn.
+        showtimeRepository.findForBookingUpdate(showtimeId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy suất chiếu ID: " + showtimeId));
+
+        long conflictingSeats = bookingSeatRepository.countConflictingSeats(
+                showtimeId,
+                seatIds,
+                List.of(BookingStatus.CANCELLED, BookingStatus.EXPIRED));
+
+        if (conflictingSeats > 0) {
+            throw new BusinessException(
+                    "Ghế đang thuộc một đơn đặt vé. "
+                            + "Vui lòng hủy đơn qua chức năng thanh toán "
+                            + "thay vì bỏ chọn ghế.");
         }
 
         try {
@@ -303,30 +342,211 @@ public class SeatHoldService {
         }
 
         try {
-            Timestamp now = Timestamp.now();
-            ApiFuture<QuerySnapshot> future = firestore.collectionGroup(SUB_COLLECTION_HELD_SEATS)
+            Timestamp queryTime = Timestamp.now();
+
+            List<QueryDocumentSnapshot> candidates = firestore
+                    .collectionGroup(SUB_COLLECTION_HELD_SEATS)
                     .whereEqualTo("status", "HOLDING")
-                    .whereLessThanOrEqualTo("holdExpiresAt", now)
-                    .get();
+                    .whereLessThanOrEqualTo("holdExpiresAt", queryTime)
+                    .get()
+                    .get()
+                    .getDocuments();
 
-            List<QueryDocumentSnapshot> expiredDocs = future.get().getDocuments();
-            if (expiredDocs.isEmpty()) {
-                return;
-            }
+            int deletedCount = 0;
 
-            // Chia nhỏ thành các batch tối đa 500 thao tác theo giới hạn của Firestore
-            for (int i = 0; i < expiredDocs.size(); i += FIRESTORE_MAX_BATCH_SIZE) {
-                WriteBatch batch = firestore.batch();
-                List<QueryDocumentSnapshot> chunk = expiredDocs.subList(i, Math.min(i + FIRESTORE_MAX_BATCH_SIZE, expiredDocs.size()));
-                for (QueryDocumentSnapshot doc : chunk) {
-                    batch.delete(doc.getReference());
+            for (QueryDocumentSnapshot candidate : candidates) {
+                DocumentReference reference = candidate.getReference();
+
+                Boolean deleted = firestore.<Boolean>runTransaction(
+                        transaction -> {
+                            DocumentSnapshot current =
+                                    transaction.get(reference).get();
+
+                            if (!current.exists()) {
+                                return false;
+                            }
+
+                            if (!"HOLDING".equalsIgnoreCase(
+                                    current.getString("status"))) {
+                                return false;
+                            }
+
+                            Timestamp expiresAt =
+                                    current.getTimestamp("holdExpiresAt");
+
+                            // Đọc lại hạn hiện tại để không xóa ghế vừa gia hạn.
+                            if (expiresAt == null
+                                    || expiresAt.compareTo(Timestamp.now()) > 0) {
+                                return false;
+                            }
+
+                            transaction.delete(reference);
+                            return true;
+                        }).get();
+
+                if (Boolean.TRUE.equals(deleted)) {
+                    deletedCount++;
                 }
-                batch.commit().get();
             }
 
-            log.info("[SeatHoldWorker] Đã tự động dọn dẹp {} ghế hết hạn giữ (TTL 10 phút).", expiredDocs.size());
-        } catch (Exception e) {
-            log.error("[SeatHoldWorker] Lỗi khi dọn dẹp ghế quá hạn TTL: {}", e.getMessage());
+            if (deletedCount > 0) {
+                log.info(
+                        "[SeatHoldWorker] Đã dọn {} ghế hết hạn giữ.",
+                        deletedCount);
+            }
+
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("[SeatHoldWorker] Dọn ghế hết hạn bị gián đoạn.");
+
+        } catch (ExecutionException e) {
+            log.error("[SeatHoldWorker] Không thể dọn ghế hết hạn.", e);
+        }
+    }
+
+    public Instant validateHoldsForBooking(
+            Long showtimeId,
+            Long userId,
+            List<Long> seatIds) {
+
+        return validateAndExtendHoldsForBooking(
+                showtimeId, userId, seatIds, null);
+    }
+
+    public Instant validateAndExtendHoldsForBooking(
+            Long showtimeId,
+            Long userId,
+            List<Long> seatIds,
+            Instant paymentExpiresAt) {
+
+        checkFirestoreReady();
+
+        if (showtimeId == null || userId == null) {
+            throw new BusinessException(
+                    "Thiếu thông tin suất chiếu hoặc người đặt vé.");
+        }
+
+        if (seatIds == null || seatIds.isEmpty()) {
+            throw new BusinessException(
+                    "Danh sách ghế không được để trống.");
+        }
+
+        if (seatIds.size() > MAX_SEATS_PER_HOLD) {
+            throw new BusinessException(
+                    "Mỗi đơn chỉ được đặt tối đa "
+                            + MAX_SEATS_PER_HOLD + " ghế.");
+        }
+
+        if (seatIds.stream().anyMatch(Objects::isNull)
+                || new HashSet<>(seatIds).size() != seatIds.size()) {
+            throw new BusinessException(
+                    "Danh sách ghế chứa giá trị rỗng hoặc ghế trùng.");
+        }
+
+        CollectionReference heldSeats = firestore
+                .collection(COLLECTION_SHOWTIMES)
+                .document(String.valueOf(showtimeId))
+                .collection(SUB_COLLECTION_HELD_SEATS);
+
+        try {
+            return firestore.<Instant>runTransaction(transaction -> {
+                List<DocumentSnapshot> snapshots = new ArrayList<>();
+
+                // Đọc toàn bộ ghế trước khi thực hiện bất kỳ thao tác ghi.
+                for (Long seatId : seatIds) {
+                    DocumentReference reference =
+                            heldSeats.document(String.valueOf(seatId));
+
+                    snapshots.add(transaction.get(reference).get());
+                }
+
+                Timestamp now = Timestamp.now();
+                Instant currentTime = Instant.ofEpochSecond(
+                        now.getSeconds(), now.getNanos());
+
+                if (paymentExpiresAt != null
+                        && !paymentExpiresAt.isAfter(currentTime)) {
+                    throw new BusinessException(
+                            "Hạn thanh toán không hợp lệ. Vui lòng thử lại.");
+                }
+
+                Instant earliestExpiry = Instant.MAX;
+
+                for (DocumentSnapshot snapshot : snapshots) {
+                    if (!snapshot.exists()) {
+                        throw new BusinessException(
+                                "Bạn chưa giữ đủ ghế. Vui lòng chọn lại ghế.");
+                    }
+
+                    if (!"HOLDING".equalsIgnoreCase(
+                            snapshot.getString("status"))) {
+                        throw new BusinessException(
+                                "Ghế không còn ở trạng thái giữ chỗ. "
+                                        + "Vui lòng chọn lại ghế.");
+                    }
+
+                    Long holdingUserId = snapshot.contains("userId")
+                            ? snapshot.getLong("userId")
+                            : snapshot.getLong("user_id");
+
+                    if (!Objects.equals(userId, holdingUserId)) {
+                        throw new BusinessException(
+                                "Có ghế không thuộc quyền giữ của bạn.");
+                    }
+
+                    Timestamp expiresAt =
+                            snapshot.getTimestamp("holdExpiresAt");
+
+                    if (expiresAt == null || expiresAt.compareTo(now) <= 0) {
+                        throw new BusinessException(
+                                "Lượt giữ ghế đã hết hạn. "
+                                        + "Vui lòng chọn lại ghế.");
+                    }
+
+                    Instant expiry = Instant.ofEpochSecond(
+                            expiresAt.getSeconds(),
+                            expiresAt.getNanos());
+
+                    if (expiry.isBefore(earliestExpiry)) {
+                        earliestExpiry = expiry;
+                    }
+                }
+
+                // Không truyền hạn mới: chỉ kiểm tra lượt giữ hiện tại.
+                if (paymentExpiresAt == null) {
+                    return earliestExpiry;
+                }
+
+                // Tất cả ghế hợp lệ: gia hạn đồng thời trong transaction.
+                Timestamp paymentDeadline =
+                        Timestamp.ofTimeSecondsAndNanos(
+                                paymentExpiresAt.getEpochSecond(),
+                                paymentExpiresAt.getNano());
+
+                for (DocumentSnapshot snapshot : snapshots) {
+                    transaction.update(
+                            snapshot.getReference(),
+                            "holdExpiresAt",
+                            paymentDeadline);
+                }
+
+                return paymentExpiresAt;
+            }).get();
+
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException(
+                    "Xử lý giữ ghế bị gián đoạn. Vui lòng thử lại.");
+
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof BusinessException businessException) {
+                throw businessException;
+            }
+
+            log.error("Không thể kiểm tra hoặc gia hạn ghế khi tạo đơn.", e);
+
+            throw new BusinessException(
+                    "Chưa xác minh được lượt giữ ghế. Vui lòng thử lại.");
         }
     }
 

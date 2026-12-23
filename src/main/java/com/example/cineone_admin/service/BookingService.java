@@ -25,6 +25,8 @@ import com.example.cineone_admin.repository.UserRepository;
 import com.example.cineone_admin.repository.VoucherUsageRepository;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -56,6 +58,7 @@ public class BookingService {
     private final FnbItemRepository fnbItemRepository;
     private final VoucherService voucherService;
     private final VoucherUsageRepository voucherUsageRepository;
+    private final SeatHoldService seatHoldService;
 
     @Transactional(readOnly = true)
     public Page<BookingResponse> getBookings(String keyword, String status, Pageable pageable) {
@@ -165,9 +168,28 @@ public class BookingService {
         User user = bookingUser(authentication);
         PaymentAuthorization.requireVerifiedPhone(user);
         Long showtimeId = request.showtimeId();
-        Showtime showtime = showtimeRepository.findById(showtimeId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy suất chiếu ID: " + showtimeId));
+
+        Showtime showtime = showtimeRepository.findForBookingUpdate(showtimeId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy suất chiếu ID: " + showtimeId));
+
         ShowtimeBookingRules.assertBookable(showtime);
+
+        seatHoldService.validateHoldsForBooking(
+                showtimeId,
+                user.getUserId(),
+                request.seatIds());
+
+        long conflictingSeats = bookingSeatRepository.countConflictingSeats(
+                showtimeId,
+                request.seatIds(),
+                List.of(BookingStatus.CANCELLED, BookingStatus.EXPIRED));
+
+        if (conflictingSeats > 0) {
+            throw new BusinessException(
+                    "Có ghế đã thuộc đơn đặt vé khác. Vui lòng chọn lại ghế.");
+        }
+
         List<BookingSeat> seats = priceSeats(request.seatIds(), showtime);
         List<BookingFnb> food = priceFnb(request.fnbItems(), showtime.getRoom().getCinema().getCinemaId());
         BigDecimal subtotal = seats.stream().map(BookingSeat::getSeatPrice).reduce(BigDecimal.ZERO, BigDecimal::add)
@@ -185,12 +207,25 @@ public class BookingService {
             throw new BusinessException("Mức giảm giá đã thay đổi. Vui lòng áp dụng lại voucher.");
         }
 
+
+        Instant paymentExpiresAt = Instant.now()
+                .truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+                .plusSeconds(10 * 60);
+
+        seatHoldService.validateAndExtendHoldsForBooking(
+                showtimeId,
+                user.getUserId(),
+                request.seatIds(),
+                paymentExpiresAt);
         Booking booking = new Booking();
         booking.setUser(user);
         booking.setShowtime(showtime);
         booking.setBookingCode("CNE" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
         booking.setStatus(BookingStatus.HELD);
-        booking.setHoldExpiresAt(LocalDateTime.now().plusMinutes(10));
+        booking.setHoldExpiresAt(
+            LocalDateTime.ofInstant(
+                    paymentExpiresAt,
+                    ZoneId.systemDefault()));
         booking.setSubtotal(subtotal);
         booking.setDiscountAmount(discount);
         booking.setTotalAmount(subtotal.subtract(discount));

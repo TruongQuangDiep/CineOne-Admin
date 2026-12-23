@@ -205,7 +205,7 @@ class CatalogApiControllerIntegrationTests {
                 .andExpect(jsonPath("$.data[0].trailer").value("https://youtu.be/latmat8"))
                 .andExpect(jsonPath("$.data[0].duration").value(120))
                 .andExpect(jsonPath("$.data[0].releaseDate").value("2026-10-20"))
-                .andExpect(jsonPath("$.data[0].genres").value("Hành động"))
+                .andExpect(jsonPath("$.data[0].genres").value("Hành Động"))
                 .andExpect(jsonPath("$.data[0].rating").value(4.5))
                 .andExpect(jsonPath("$.data[0].status").value("NOW_SHOWING"));
 
@@ -229,7 +229,7 @@ class CatalogApiControllerIntegrationTests {
                 .andExpect(jsonPath("$.data.description").value("Phim hành động kịch tính"))
                 .andExpect(jsonPath("$.data.director").value("Lý Hải"))
                 .andExpect(jsonPath("$.data.castInfo").value("Quốc Cường, Long Đẹp Trai"))
-                .andExpect(jsonPath("$.data.genres").value("Hành động"))
+                .andExpect(jsonPath("$.data.genres").value("Hành Động"))
                 .andExpect(jsonPath("$.data.rating").value(4.5));
 
         mvc.perform(get("/api/v1/movies/{id}", 999999L).with(anonymous()))

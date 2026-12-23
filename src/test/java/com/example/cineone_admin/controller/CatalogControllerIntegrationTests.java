@@ -7,6 +7,7 @@ import com.example.cineone_admin.repository.BookingRepository;
 import com.example.cineone_admin.security.JwtTokenProvider;
 import com.example.cineone_admin.service.CatalogService;
 import com.example.cineone_admin.service.EmailService;
+import com.example.cineone_admin.service.SeatHoldService;
 import com.example.cineone_admin.service.ShowtimeBookingRules;
 import com.google.cloud.firestore.Firestore;
 import jakarta.persistence.EntityManager;
@@ -49,6 +50,7 @@ class CatalogControllerIntegrationTests {
     @MockitoBean Firestore firestore;
     @MockitoBean PayOS payOS;
     @MockitoBean EmailService emailService;
+    @MockitoBean SeatHoldService seatHoldService;
     @Autowired WebApplicationContext context;
     @Autowired EntityManager em;
     @Autowired CatalogService catalog;
@@ -223,6 +225,12 @@ class CatalogControllerIntegrationTests {
         em.flush();
         var seats = em.createQuery("SELECT s.seatId FROM Seat s WHERE s.room = :room AND s.status = ACTIVE", Long.class)
                 .setParameter("room", room).getResultList();
+        when(seatHoldService.validateHoldsForBooking(
+                showtime.getShowtimeId(),
+                customer.getUserId(),
+                seats))
+                .thenReturn(Instant.now().plusSeconds(120));
+
         mvc.perform(post("/api/v1/bookings").with(user(customer.getEmail())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"showtimeId":%d,"seatIds":%s,"fnbItems":[{"fnbId":%d,"quantity":2}],
@@ -230,6 +238,17 @@ class CatalogControllerIntegrationTests {
                                 """.formatted(showtime.getShowtimeId(), seats, food.getFnbId())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalAmount").value(350000))
                 .andExpect(jsonPath("$.data.discountAmount").value(18000));
+        verify(seatHoldService).validateHoldsForBooking(
+                showtime.getShowtimeId(),
+                customer.getUserId(),
+                seats);
+
+        verify(seatHoldService).validateAndExtendHoldsForBooking(
+                eq(showtime.getShowtimeId()),
+                eq(customer.getUserId()),
+                eq(seats),
+                org.mockito.ArgumentMatchers.any(Instant.class));
+
         em.flush();
         em.clear();
         Booking booking = em.createQuery("SELECT b FROM Booking b", Booking.class).getSingleResult();
@@ -246,6 +265,12 @@ class CatalogControllerIntegrationTests {
         var seatId = em.createQuery("SELECT s.seatId FROM Seat s WHERE s.room = :room AND s.status = ACTIVE", Long.class)
                 .setParameter("room", room).getSingleResult();
         FnbItem otherFood = food(other, "Món của rạp khác", "60000.00");
+        when(seatHoldService.validateHoldsForBooking(
+                showtime.getShowtimeId(),
+                customer.getUserId(),
+                java.util.List.of(seatId)))
+                .thenReturn(Instant.now().plusSeconds(120));
+
         mvc.perform(post("/api/v1/bookings").with(user(customer.getEmail())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"showtimeId":%d,"seatIds":[%d],"fnbItems":[{"fnbId":%d,"quantity":1}]}
