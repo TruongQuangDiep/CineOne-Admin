@@ -1,6 +1,7 @@
 package com.example.cineone_admin.service;
 
 import com.example.cineone_admin.exception.AiExtractionException;
+import com.example.cineone_admin.dto.ai.SearchCriteriaResponse;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -12,6 +13,51 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SearchCriteriaExtractorTests {
     private final Clock clock = Clock.fixed(Instant.parse("2026-10-28T17:30:00Z"), ZoneOffset.UTC);
+
+    @Test void passesFollowUpFlagsThroughTimeNormalizationWithoutSendingHistory() {
+        var extractor = new SearchCriteriaExtractor((system, user, schema) -> {
+            var properties = (java.util.Map<?, ?>) schema.get("properties");
+            assertTrue(properties.containsKey("use_previous_movie"));
+            assertTrue(properties.containsKey("any_date"));
+            assertTrue(properties.containsKey("intent"));
+            assertEquals(3, new JsonMapper().readTree(user).size());
+            return """
+                    {"intent":"SEARCH","movie_title":null,"date":null,"genre":null,"location":null,
+                     "time_range":{"expression":"buổi tối","start":null,"end":null},
+                     "use_previous_movie":true,"any_date":true}
+                    """;
+        }, clock);
+        var result = SearchCriteriaResponse.from(extractor.extract("Phim vừa rồi, tối nào cũng được"));
+        assertEquals("SEARCH", result.intent());
+        assertTrue(result.usePreviousMovie());
+        assertTrue(result.anyDate());
+        assertNull(result.movieTitle());
+        assertNull(result.date());
+        assertNotNull(result.timeRange().from());
+    }
+
+    @Test void preservesNonSearchIntentsAndPreviousMovieFlag() {
+        var reviewExtractor = new SearchCriteriaExtractor((system, user, schema) -> {
+            var properties = (java.util.Map<?, ?>) schema.get("properties");
+            assertTrue(properties.containsKey("intent"));
+            return """
+                    {"intent":"REVIEW_SUMMARY","movie_title":null,"date":null,"genre":null,
+                     "time_range":{"expression":"buổi tối","start":null,"end":null},
+                     "location":null,"use_previous_movie":true}
+                    """;
+        }, clock);
+        var reviewResult = SearchCriteriaResponse.from(reviewExtractor.extract("phim nay coi dang tien khong"));
+        assertEquals("REVIEW_SUMMARY", reviewResult.intent());
+        assertTrue(reviewResult.usePreviousMovie());
+
+        for (String intent : new String[]{"FAQ_POLICY", "UNSUPPORTED"}) {
+            var extractor = new SearchCriteriaExtractor((system, user, schema) ->
+                    "{\"intent\":\"" + intent + "\",\"movie_title\":null,\"date\":null,"
+                            + "\"genre\":null,\"time_range\":null,\"location\":null}", clock);
+            var response = SearchCriteriaResponse.from(extractor.extract("cau hoi"));
+            assertEquals(intent, response.intent());
+        }
+    }
 
     @Test void suppliesTrustedVietnamDateAndStructuredOutputContract() {
         CriteriaGenerator fake = (system, user, schema) -> {

@@ -1,6 +1,7 @@
 package com.example.cineone_admin.dto.ticket;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -30,7 +31,11 @@ public class TicketResponse {
     private LocalDateTime showtime;
 
     private String showDate;
-    private String showTime;
+
+    // Lombok treats getShowTime and getShowtime as the same accessor.
+    @JsonProperty("showTime")
+    private String showTimeText;
+
     private String showDateTime;
     private BigDecimal totalAmount;
     private String status;
