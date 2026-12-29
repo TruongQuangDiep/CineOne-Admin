@@ -177,6 +177,161 @@ Không dùng cấu hình database đang vận hành để chạy kiểm thử ph
 
 Một số test Gemini chạy thật chỉ được bật khi có biến môi trường tương ứng; chúng có thể được báo là bỏ qua khi chưa bật.
 
+### Điều kiện chạy test Backend và Firebase
+
+Các nhóm test có yêu cầu môi trường khác nhau:
+
+| Nhóm | Điều kiện chính |
+|---|---|
+| `BookingServiceTests`, `SeatHoldServiceTests`, `PaymentServiceTests` | Dùng Mockito để giả lập các phụ thuộc; không cần Firebase credentials thật cho ba lớp này |
+| `BookingConcurrencyIntegrationTests` | Cần MySQL kiểm thử riêng tại cổng 3308 và `-Dcineone.mysql.tests=true`; SeatHoldService và VoucherService được giả lập |
+| Test tải toàn bộ Spring bằng `@SpringBootTest` | Có thể khởi tạo FirebaseConfig nếu test không thay thế bean Firestore; dùng H2 không đồng nghĩa đã bỏ phụ thuộc cấu hình Firebase |
+| Gemini live/manual | Chỉ chạy khi bật biến môi trường tương ứng và có cấu hình Gemini hợp lệ |
+
+Ví dụ `CatalogControllerIntegrationTests` thay thế Firestore bằng
+`@MockitoBean`, trong khi `CatalogApiControllerIntegrationTests` tải
+Spring context mà không thay thế bean này.
+
+#### Firebase cho các test cần khởi tạo FirebaseConfig
+
+FirebaseConfig hỗ trợ hai cách, ưu tiên cách thứ nhất:
+
+1. Biến `FIREBASE_SERVICE_ACCOUNT_BASE64` chứa Base64 của JSON service account.
+2. Biến `FIREBASE_CREDENTIALS_PATH` trỏ tới file JSON bên ngoài repository.
+   Nếu không khai báo đường dẫn, mặc định tìm `firebase-service-account.json`
+   tại thư mục làm việc.
+
+Ví dụ PowerShell cho cách dùng đường dẫn:
+
+```powershell
+$env:FIREBASE_CREDENTIALS_PATH = "C:\cineone-test-config\firebase-service-account.json"
+Test-Path -LiteralPath $env:FIREBASE_CREDENTIALS_PATH
+```
+
+File phải là service account hợp lệ của môi trường kiểm thử, có quyền
+phù hợp với thao tác cần chạy. Việc file tồn tại chưa bảo đảm credentials
+hợp lệ hoặc đã đủ quyền.
+
+Nếu `FIREBASE_SERVICE_ACCOUNT_BASE64` đã được khai báo trong môi trường
+hoặc `.env`, giá trị đó được ưu tiên hơn đường dẫn file. Cần kiểm tra
+cấu hình riêng trên máy khi gặp lỗi khởi tạo.
+
+Không dùng khóa của môi trường đang vận hành để chạy test tùy tiện.
+Không đưa JSON service account, Base64 credentials hoặc nội dung `.env`
+vào repository, log hay thư mục minh chứng công khai.
+
+#### Khi gặp lỗi ApplicationContext
+
+Nếu log có thông báo không thể khởi tạo Firebase Firestore:
+
+1. Tìm phần `Caused by` đầu tiên liên quan đến FirebaseConfig.
+2. Kiểm tra nguồn credentials, đường dẫn và định dạng JSON/Base64.
+3. Kiểm tra các cấu hình khác mà Spring context cần.
+4. Chạy lại lớp test bị lỗi sau khi chuẩn bị môi trường.
+
+Lỗi khởi tạo context có thể làm nhiều test cùng báo lỗi; không tự động
+quy đổi chúng thành từng lỗi chức năng độc lập. Tuy nhiên, lượt chạy có
+lỗi context chưa chứng minh toàn bộ test đã đạt.
+
+Các test Gemini thật sử dụng:
+- `CINEONE_GEMINI_LIVE_TEST=true`
+- `CINEONE_GEMINI_MANUAL_TEST=true`
+- `GEMINI_API_KEY` hợp lệ khi bật các test tương ứng.
+
+Không bật các test gọi dịch vụ thật hoặc công cụ tạo tài khoản Admin
+nếu chưa chủ động chuẩn bị môi trường cho chúng.
+
+### Lưu log và báo cáo Surefire đầy đủ
+
+Chuẩn bị cấu hình riêng và MySQL kiểm thử theo các mục trên.
+Lệnh này xóa kết quả build cũ trong `target`, vì vậy sao lưu minh chứng
+cần giữ trước khi chạy:
+
+```powershell
+$evidenceDir = Join-Path (Split-Path (Get-Location).Path -Parent) `
+    ("CineOne-Backend-evidence-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+New-Item -ItemType Directory -Path $evidenceDir | Out-Null
+
+Get-Date -Format o | Set-Content "$evidenceDir\environment.txt"
+git rev-parse HEAD | Add-Content "$evidenceDir\environment.txt"
+git status --short | Add-Content "$evidenceDir\environment.txt"
+java -version *>> "$evidenceDir\environment.txt"
+.\mvnw.cmd --version *>> "$evidenceDir\environment.txt"
+
+.\mvnw.cmd clean test "-Dcineone.mysql.tests=true" `
+    *> "$evidenceDir\backend-test.log"
+$testExitCode = $LASTEXITCODE
+"ExitCode=$testExitCode" | Add-Content "$evidenceDir\environment.txt"
+
+if (Test-Path .\target\surefire-reports) {
+    Copy-Item .\target\surefire-reports `
+        "$evidenceDir\surefire-reports" -Recurse
+}
+
+Get-Content "$evidenceDir\backend-test.log" -Tail 40
+```
+
+Giữ nguyên cả kết quả Fail, Error và Skipped trong hồ sơ.
+Đối chiếu tổng kết Maven với các báo cáo Surefire; không coi ca bỏ qua
+là ca đạt.
+
+Số ca phụ thuộc SHA và điều kiện bật test. Không mặc định mọi lượt chạy
+phải có 590 ca. Kết quả chạy mới được ghi riêng theo thời gian và SHA,
+không dùng làm log gốc của lượt cũ.
+
+Kiểm tra log và báo cáo trước khi chia sẻ. Không công khai credentials,
+token, mật khẩu hoặc dữ liệu cá nhân xuất hiện trong kết quả.
+
+### Kiểm thử Cloudflare Worker trên máy
+
+Bộ test nằm tại `worker/index.test.mjs`, dùng test runner tích hợp Node.js.
+
+Môi trường đã kiểm tra:
+- Node.js 22.19.0.
+- npm 11.6.0; npm không được dùng để chạy bộ test này.
+
+Chạy tại thư mục gốc repository:
+
+```powershell
+node --version
+npm.cmd --version
+node --test worker/index.test.mjs
+```
+
+Không cần `npm install`, Wrangler, đăng nhập Cloudflare, Docker,
+Backend đang chạy hoặc khóa Firebase cho bộ test này.
+
+Test thay thế lớp DurableObject bằng lớp giả lập và mô phỏng storage,
+Container cùng các phản hồi Backend. INTERNAL_SYNC_SECRET trong fixture
+là giá trị thử nghiệm, không cần cung cấp secret thật.
+
+Bộ test kiểm tra logic Worker trong môi trường giả lập; không thay thế
+kiểm thử tích hợp trực tiếp trên Cloudflare.
+
+#### Lưu minh chứng Worker
+
+```powershell
+$workerEvidenceDir = Join-Path (Split-Path (Get-Location).Path -Parent) `
+    ("CineOne-Worker-evidence-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+New-Item -ItemType Directory -Path $workerEvidenceDir | Out-Null
+
+Get-Date -Format o | Set-Content "$workerEvidenceDir\environment.txt"
+git rev-parse HEAD | Add-Content "$workerEvidenceDir\environment.txt"
+git status --short | Add-Content "$workerEvidenceDir\environment.txt"
+node --version | Add-Content "$workerEvidenceDir\environment.txt"
+npm.cmd --version | Add-Content "$workerEvidenceDir\environment.txt"
+
+node --test worker/index.test.mjs *> "$workerEvidenceDir\worker-test.log"
+$workerExitCode = $LASTEXITCODE
+"ExitCode=$workerExitCode" | Add-Content "$workerEvidenceDir\environment.txt"
+
+Get-Content "$workerEvidenceDir\worker-test.log" -Tail 30
+```
+
+Nếu máy không nhận lệnh `node`, kiểm tra cài đặt Node.js và PATH,
+sau đó mở lại PowerShell. Nếu nhận lệnh nhưng test lỗi, giữ nguyên
+thông báo lỗi và đối chiếu phiên bản môi trường cùng SHA mã nguồn.
+
 ### Quét thông tin xác thực trong lịch sử Git
 
 Sau khi cài Gitleaks:
